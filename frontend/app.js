@@ -3734,7 +3734,7 @@
       tabD.classList.toggle('active', todoView === 'done');
       count.textContent = todoView === 'active' ? ('待完成 ' + active.length + ' 项') : ('已完成 ' + done.length + ' 项');
       fSum.textContent = todoView === 'active' ? (active.length ? '还有 ' + active.length + ' 项未完成' : '当前没有未完成任务 ✓') : ('共完成 ' + done.length + ' 项');
-      fHint.textContent = todoView === 'done' ? '按完成时间倒序' : !canComplete ? '等待授权成员确认' : personal ? '拖动 ⋮⋮ 排序 · 完成自动归档' : '完成自动归档';
+      fHint.textContent = todoView === 'done' ? '按完成时间倒序' : active.length && active.every(t => !(t.canComplete ?? canComplete)) ? '等待授权成员确认' : personal ? '拖动 ⋮⋮ 排序 · 完成自动归档' : '完成自动归档';
       listEl.innerHTML = '';
       const rows = todoView === 'active' ? active : done;
       if (!rows.length) {
@@ -3776,8 +3776,8 @@
           row.appendChild(handle);
         }
         const check = el('button', 'todo-check', isDone ? '✓' : '');
-        check.disabled = !canComplete || (!personal && isDone && !d.isAdmin);
-        check.title = check.disabled ? '缺少完成与恢复权限' : isDone ? '标记为未完成' : '完成';
+        check.disabled = !(t.canComplete ?? canComplete) || (!personal && isDone && !d.isAdmin);
+        check.title = check.disabled ? (isDone ? '缺少恢复权限' : '缺少完成权限') : isDone ? '标记为未完成' : '完成';
         check.onclick = () => {
           // 乐观更新：先改本地缓存立即重绘（点击即消失/出现，不等网络），后台同步云端，失败回滚
           const prevDone = t.done;
@@ -3938,19 +3938,27 @@
   function dailyKey(s) {
     return JSON.stringify([s.id, s.version, s.rowCount, !!s.selfView, beijingDay()]);
   }
+  function dailyPageKey(s, query, page) {
+    return JSON.stringify([dailyKey(s), query, page]);
+  }
   function fetchDaily(s, query, page) {
-    const key = dailyKey(s);
-    if (!query && !page && ioTodayCache.has(key)) return ioTodayCache.get(key);
-    const req = api('POST', '/api/io-rows', { sheetId: s.id, filtered: true, query, page }).then(data => {
+    const key = dailyPageKey(s, query, page);
+    const cached = ioTodayCache.get(key);
+    if (cached) {
+      ioTodayCache.delete(key);
+      ioTodayCache.set(key, cached);
+      return cached.request;
+    }
+    const entry = {};
+    entry.request = api('POST', '/api/io-rows', { sheetId: s.id, filtered: true, query, page }).then(data => {
       if (!data.day) throw new Error('请先更新云函数');
+      entry.data = data;
       return data;
     });
-    if (!query && !page) {
-      if (ioTodayCache.size >= 6) ioTodayCache.delete(ioTodayCache.keys().next().value);
-      ioTodayCache.set(key, req);
-      req.catch(() => { if (ioTodayCache.get(key) === req) ioTodayCache.delete(key); });
-    }
-    return req;
+    if (ioTodayCache.size >= 12) ioTodayCache.delete(ioTodayCache.keys().next().value);
+    ioTodayCache.set(key, entry);
+    entry.request.catch(() => { if (ioTodayCache.get(key) === entry) ioTodayCache.delete(key); });
+    return entry.request;
   }
   function showDaily(sheet, bar, editing) {
     const input = el('input', 'edit-input io-search');
@@ -3962,7 +3970,10 @@
     const run = (page = 0) => {
       clearTimeout(ioTimer);
       if (ioSheetId !== sheet.id || ioEdit || ioSaving ) return;
-      if (ioWin.err || (ioQuery && ioQuery === input.value.trim() && ioPage === page)) ioWin.key = '';
+      if (ioWin.err || (ioQuery && ioQuery === input.value.trim() && ioPage === page)) {
+        ioWin.key = '';
+        ioTodayCache.clear();
+      }
       ioQuery = input.value.trim();
       ioPage = page;
       renderIoPage();
@@ -3979,13 +3990,26 @@
     reset.disabled = input.disabled;
     reset.onclick = () => { input.value = ''; run(); };
     bar.append(input, search, reset);
-    const key = JSON.stringify([dailyKey(sheet), ioQuery, ioPage]);
+    const key = dailyPageKey(sheet, ioQuery, ioPage);
     if (ioWin.key !== key && !editing && !ioSaving) {
       const win = ioWin = { key, filtered: true, loading: true, rows: [] };
-      fetchDaily(sheet, ioQuery, ioPage).then(data => {
+      const query = ioQuery;
+      const request = fetchDaily(sheet, query, ioPage);
+      const applyPage = data => {
         if (ioWin !== win || sheet.id !== ioSheetId) return;
-        Object.assign(win, data, { sheetId: sheet.id, from: 0, loading: false });
+        ioPage = data.page;
+        Object.assign(win, data, { key: dailyPageKey(sheet, query, ioPage), sheetId: sheet.id,
+          from: 0, loading: false, rows: data.rows.map(row => ({ ...row, v: row.v.slice() })) });
         ioPollVer.set(sheet.id, data.version);
+        for (const next of [data.page + 1, data.page - 1]) {
+          if (next >= 0 && next * data.size < data.total) fetchDaily(sheet, query, next).catch(() => {});
+        }
+      };
+      const cached = ioTodayCache.get(key)?.data;
+      if (cached) applyPage(cached);
+      else request.then(data => {
+        if (ioWin !== win || sheet.id !== ioSheetId) return;
+        applyPage(data);
         renderIoPage();
       }).catch(e => {
         if (ioWin !== win) return;
@@ -3996,14 +4020,20 @@
     }
     if (ioWin.sheetId !== sheet.id) return;
     bar.appendChild(el('span', 'stock-hint', (ioQuery ? '全部日期' : '今日') + ' · ' + ioWin.total + ' 条'));
-    if (ioWin.total > ioWin.size) {
-      for (const [label, page] of [['更早', ioWin.page + 1], ['更新', ioWin.page - 1]]) {
-        const btn = el('button', '', label);
-        btn.disabled = input.disabled || page < 0 || page * ioWin.size >= ioWin.total;
-        btn.onclick = () => run(page);
-        bar.appendChild(btn);
-      }
-    }
+    if (ioWin.total <= ioWin.size) return;
+    const pager = el('nav', 'io-pager');
+    pager.setAttribute('aria-label', '出入库记录分页');
+    const pages = Math.ceil(ioWin.total / ioWin.size);
+    const button = (label, page) => {
+      const btn = el('button', '', label);
+      btn.disabled = input.disabled || page < 0 || page >= pages;
+      btn.onclick = () => run(page);
+      return btn;
+    };
+    pager.append(button('上一页', ioWin.page - 1),
+      el('span', '', '第 ' + (ioWin.page + 1) + ' 页，共 ' + pages + ' 页'),
+      button('下一页', ioWin.page + 1));
+    return pager;
   }
 
   async function loadIo() {
@@ -4371,6 +4401,7 @@
     }
 
     // 分表级操作（admin）：权限名单 + 删分表
+    let pager;
     const subBar = el('div', 'stock-toolbar');
     if (d.isAdmin) {
       const bPerm = el('button', '', '👥 分表权限');
@@ -4393,7 +4424,7 @@
     box.appendChild(subBar);
 
     if (dailySheet(sheet)) {
-      showDaily(sheet, subBar, editing);
+      pager = showDaily(sheet, subBar, editing);
       if (draft) {
         const field = subBar.querySelector('.io-search');
         field.value = draft.value;
@@ -4626,8 +4657,12 @@
     const cnt = el('div', 'modal-hint', '共 ' + ioWin.total + ' 行，当前显示 ' + ioWin.rows.length + ' 行' + (ioWin.from > 0 ? '（上翻加载更早）' : '') + (sheet.selfView ? '　🔒 只看自己：仅显示备注为你（' + me.username + '）的行' : '')
       + (ioWin.capReached && ioWin.from > 0 ? '；已达页面显示上限，更早的行请用「导出整本（原格式）」查看' : '')
       + (editing ? '；编辑模式：点单元格直接改，最下面空白行直接填写新行，点右上角「💾 保存」统一提交' : ''));
-    box.appendChild(cnt);
-    wrap.scrollTop = wrap.scrollHeight; // 进入/保存/取消后视口都保持在最下端（最新位置），编辑模式不再跳到表格顶部
+    if (pager) {
+      const footer = el('div', 'io-footer');
+      footer.append(cnt, pager);
+      box.appendChild(footer);
+    } else box.appendChild(cnt);
+    wrap.scrollTop = ioWin.filtered && ioQuery && !editing ? 0 : wrap.scrollHeight; // 进入/保存/取消后视口都保持在最下端（最新位置），编辑模式不再跳到表格顶部
 
     // 编辑模式：滚到底自动补 10 行空白（可无限添加）；阅读模式：上翻加载更早的行
     wrap.onscroll = async () => {
