@@ -1073,3 +1073,8 @@ tr.recv-row-overdue td.col-date-t { color: #d93025; font-weight: 700; }
   .modal-box { width: min(96vw, 560px); max-height: 88vh; }
   .modal-box.modal-wide { width: 96vw; }
 }
+
+.todo-composer { align-items: center; }
+.todo-owner { box-sizing: border-box; max-width: 30%; padding: 8px 10px; font: inherit; font-weight: 600; color: #20252d; line-height: 1.4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+select.todo-owner { border: 1px solid #dce3ef; background: #f7f9fe; border-radius: 8px; cursor: pointer; }
+.stock-toolbar .io-search { width: min(270px, 100%); padding: 8px 12px; }

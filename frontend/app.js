@@ -51,7 +51,23 @@
     return v === null || v === undefined || v === '' ? '' : String(v);
   }
 
-  async function api(method, path, body) {
+  const pendingReads = new Map();
+  function api(method, path, body) {
+    if (method !== 'GET') {
+      pendingReads.clear();
+      return requestApi(method, path, body);
+    }
+    const key = JSON.stringify([impToken || token, path]);
+    if (!pendingReads.has(key)) {
+      const request = requestApi(method, path, body).finally(() => {
+        if (pendingReads.get(key) === request) pendingReads.delete(key);
+      });
+      pendingReads.set(key, request);
+    }
+    return pendingReads.get(key);
+  }
+
+  async function requestApi(method, path, body) {
     const headers = { 'Content-Type': 'application/json' };
     const t = impToken || token; // 模拟登录标签页用被模拟者的身份
     if (t) headers['Authorization'] = 'Bearer ' + t;
@@ -73,6 +89,7 @@
     }
     let data = {};
     try { data = await res.json(); } catch (e) { /* ignore */ }
+    if (t !== (impToken || token)) throw new Error('登录账号发生变化');
     if (!res.ok) {
       if (res.status === 401 && me && path !== '/api/login') doLogout(true);
       throw new Error(data.error || ('请求失败（' + res.status + '）'));
@@ -250,9 +267,16 @@
 
   function prefetchAll() {
     // 登录后后台并行预取各页数据（全部只读 GET）：配合各页“缓存秒开”，切换页面不再等“加载中”
-    [loadStock, loadRecv, loadInv, loadFav, loadApps, loadDispatch, loadPriceData, loadPerf, loadTodos, loadPayments, loadIo, prefetchFavUsers, prefetchNoStock].forEach((fn) => {
-      try { fn(); } catch (e) { /* 预取失败不打扰用户，切页时仍会正常加载 */ }
-    });
+    const account = me;
+    const queue = [loadIo, loadTodos, loadStock, loadRecv, loadInv, loadFav, loadApps, loadDispatch, loadPriceData, loadPerf, loadPayments, prefetchFavUsers, prefetchNoStock];
+    async function warm() {
+      while (queue.length && account === me) {
+        const load = queue.shift();
+        try { await load(); } catch { /* 切页时重试 */ }
+        await new Promise(resolve => setTimeout(resolve, 25));
+      }
+    }
+    for (let i = 0; i < 3; i++) warm();
     if (me && me.role === 'admin') {
       refreshDispatchHistory(); // admin 预取历史记录缓存（打开秒渲染）
       prefetchDispatchStats(); // admin 预取本月统计（打开秒渲染）
@@ -297,6 +321,17 @@
     perfData = null;
     noStockData = null;
     todoData = null;
+    $('#todo-content').replaceChildren();
+    clearTimeout(ioTimer);
+    ioData = null;
+    ioWin = { sheetId: '', rows: [] };
+    ioSheetId = ioBookId = ioQuery = '';
+    ioPage = 0;
+    ioEdit = ioSaving = null;
+    stopIoLockHeartbeat();
+    ioPollVer.clear();
+    ioRowCache = {};
+    ioTodayCache.clear();
     todoKind = 'personal';
     $('#recv-summary')?.remove();
     $('#pay-summary')?.remove();
@@ -3108,13 +3143,17 @@
     if (!sheetId) return;
     let d = null;
     try { d = await api('GET', '/api/io'); } catch (e) { return; }
-    if (!d || !d.books) return;
+    if (!d || !d.books || ioEdit || ioSaving || sheetId !== ioSheetId) return;
     ioData = d;
     let cur = null;
     (d.books || []).forEach((b) => {
       (b.sheets || []).forEach((s) => { if (s.id === sheetId) cur = s; });
     });
-    if (!cur) return;
+    if (!cur) { ioWin = { sheetId: '', rows: [] }; renderIoPage(); return; }
+    if (ioWin.filtered && (ioWin.day !== beijingDay() || ioWin.version !== cur.version)) {
+      renderIoPage();
+      return;
+    }
     const old = ioPollVer.get(sheetId);
     ioPollVer.set(sheetId, cur.version || 0);
     if (old != null && (cur.version || 0) !== old) {
@@ -3617,6 +3656,10 @@
     info.innerHTML = '';
     const kind = todoKind;
     const personal = kind === 'personal';
+    const prior = box.dataset.kind === kind ? box.querySelector('.todo-composer') : null;
+    const previousInput = prior?.querySelector('input');
+    const restoreFocus = previousInput && previousInput === document.activeElement;
+    box.dataset.kind = kind;
     for (const [key, title] of Object.entries(todoKinds)) {
       const tab = el('button', 'todo-filter' + (kind === key ? ' active' : ''), title);
       tab.onclick = () => { todoKind = key; todoView = 'active'; renderTodoPage(); };
@@ -3635,13 +3678,21 @@
     const inp = el('input');
     inp.maxLength = 500;
     inp.placeholder = personal ? '添加一件待办…' : '请输入' + todoKinds[kind] + '内容';
-    if (!personal) composer.appendChild(el('strong', '', d.username));
+    let owner;
+    if (!personal && d.assign?.includes(kind)) {
+      owner = el('select', 'todo-owner');
+      owner.setAttribute('aria-label', todoKinds[kind] + '所属成员');
+      for (const name of d.members) owner.add(new Option(name, name));
+      const selected = prior?.querySelector('select')?.value;
+      owner.value = d.members.includes(selected) ? selected : d.username;
+      composer.appendChild(owner);
+    } else if (!personal) composer.appendChild(el('strong', 'todo-owner', d.username));
     const bAdd = el('button', 'todo-add-btn', '＋ 添加');
     const add = async () => {
       const text = inp.value.trim();
       if (!text) { inp.focus(); return; }
       try {
-        await api('POST', '/api/todo-item', { action: 'add', kind, text });
+        await api('POST', '/api/todo-item', { action: 'add', kind, text, by: owner?.value });
         inp.value = '';
         todoView = 'active';
         refreshTodos();
@@ -3652,6 +3703,11 @@
     composer.appendChild(inp);
     composer.appendChild(bAdd);
     box.appendChild(composer);
+    if (previousInput) inp.value = previousInput.value;
+    if (restoreFocus) {
+      inp.focus({ preventScroll: true });
+      inp.setSelectionRange(previousInput.selectionStart, previousInput.selectionEnd);
+    }
 
     // 列表卡片：工具栏（计数 + 标签页）+ 列表 + 页脚
     const card = el('div', 'todo-card');
@@ -3720,8 +3776,8 @@
           row.appendChild(handle);
         }
         const check = el('button', 'todo-check', isDone ? '✓' : '');
-        check.disabled = !canComplete;
-        check.title = !canComplete ? '缺少完成与恢复权限' : isDone ? '标记为未完成' : '完成';
+        check.disabled = !canComplete || (!personal && isDone && !d.isAdmin);
+        check.title = check.disabled ? '缺少完成与恢复权限' : isDone ? '标记为未完成' : '完成';
         check.onclick = () => {
           // 乐观更新：先改本地缓存立即重绘（点击即消失/出现，不等网络），后台同步云端，失败回滚
           const prevDone = t.done;
@@ -3750,7 +3806,7 @@
             .then(() => refreshTodos())
             .catch((e) => { if (idx >= 0) all.splice(Math.min(idx, all.length), 0, t); renderTodoPage(); alert('删除失败：' + e.message); });
         };
-        if (t.by === d.username) row.appendChild(del);
+        if (personal || d.isAdmin || (!isDone && t.by === d.username)) row.appendChild(del);
         listEl.appendChild(row);
       });
     };
@@ -3841,7 +3897,7 @@
     }, 300);
   }
   function cacheIoWindow() {
-    if (!ioWin.sheetId || !ioWin.rows.length) return;
+    if (ioWin.filtered || !ioWin.sheetId || !ioWin.rows.length) return;
     ioRowCache[ioWin.sheetId] = { from: ioWin.from, total: ioWin.total, rows: ioWin.rows, savedAt: Date.now() };
     saveIoCache();
   }
@@ -3875,6 +3931,81 @@
     return btoa(s);
   }
 
+  const beijingDay = () => new Date(Date.now() + 28800000).toISOString().slice(0, 10);
+  const dailySheet = s => /入库记录|出库记录/.test(s.name);
+  const ioTodayCache = new Map();
+  let ioQuery = '', ioPage = 0, ioTimer;
+  function dailyKey(s) {
+    return JSON.stringify([s.id, s.version, s.rowCount, !!s.selfView, beijingDay()]);
+  }
+  function fetchDaily(s, query, page) {
+    const key = dailyKey(s);
+    if (!query && !page && ioTodayCache.has(key)) return ioTodayCache.get(key);
+    const req = api('POST', '/api/io-rows', { sheetId: s.id, filtered: true, query, page }).then(data => {
+      if (!data.day) throw new Error('请先更新云函数');
+      return data;
+    });
+    if (!query && !page) {
+      if (ioTodayCache.size >= 6) ioTodayCache.delete(ioTodayCache.keys().next().value);
+      ioTodayCache.set(key, req);
+      req.catch(() => { if (ioTodayCache.get(key) === req) ioTodayCache.delete(key); });
+    }
+    return req;
+  }
+  function showDaily(sheet, bar, editing) {
+    const input = el('input', 'edit-input io-search');
+    input.type = 'search';
+    input.maxLength = 200;
+    input.placeholder = '查询全部日期、全部列';
+    input.value = ioQuery;
+    input.disabled = !!editing || !!ioSaving;
+    const run = (page = 0) => {
+      clearTimeout(ioTimer);
+      if (ioSheetId !== sheet.id || ioEdit || ioSaving ) return;
+      if (ioWin.err || (ioQuery && ioQuery === input.value.trim() && ioPage === page)) ioWin.key = '';
+      ioQuery = input.value.trim();
+      ioPage = page;
+      renderIoPage();
+    };
+    input.oninput = e => {
+      clearTimeout(ioTimer);
+      if (!e.isComposing) ioTimer = setTimeout(run, input.value ? 280 : 0);
+    };
+    input.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) run(); };
+    const search = el('button', '', '查询');
+    search.disabled = input.disabled;
+    search.onclick = () => run();
+    const reset = el('button', '', '仅看今天');
+    reset.disabled = input.disabled;
+    reset.onclick = () => { input.value = ''; run(); };
+    bar.append(input, search, reset);
+    const key = JSON.stringify([dailyKey(sheet), ioQuery, ioPage]);
+    if (ioWin.key !== key && !editing && !ioSaving) {
+      const win = ioWin = { key, filtered: true, loading: true, rows: [] };
+      fetchDaily(sheet, ioQuery, ioPage).then(data => {
+        if (ioWin !== win || sheet.id !== ioSheetId) return;
+        Object.assign(win, data, { sheetId: sheet.id, from: 0, loading: false });
+        ioPollVer.set(sheet.id, data.version);
+        renderIoPage();
+      }).catch(e => {
+        if (ioWin !== win) return;
+        win.err = e.message;
+        win.loading = false;
+        renderIoPage();
+      });
+    }
+    if (ioWin.sheetId !== sheet.id) return;
+    bar.appendChild(el('span', 'stock-hint', (ioQuery ? '全部日期' : '今日') + ' · ' + ioWin.total + ' 条'));
+    if (ioWin.total > ioWin.size) {
+      for (const [label, page] of [['更早', ioWin.page + 1], ['更新', ioWin.page - 1]]) {
+        const btn = el('button', '', label);
+        btn.disabled = input.disabled || page < 0 || page * ioWin.size >= ioWin.total;
+        btn.onclick = () => run(page);
+        bar.appendChild(btn);
+      }
+    }
+  }
+
   async function loadIo() {
     const box = $('#io-content');
     if (ioData) { renderIoPage(); refreshIo(); return; } // 缓存秒开 + 后台静默刷新
@@ -3883,6 +4014,10 @@
     try {
       ioData = await api('GET', '/api/io');
       renderIoPage();
+      const first = ioData.books?.[0];
+      for (const s of (first?.sheets || []).filter(dailySheet).slice(0, 2)) {
+        if (s.id !== ioSheetId) fetchDaily(s, '', 0).catch(() => {});
+      }
     } catch (e) {
       box.innerHTML = '';
       const msg = /未知|不存在|404|Cannot/.test(e.message)
@@ -3894,6 +4029,7 @@
 
   function refreshIo() {
     api('GET', '/api/io').then((d) => {
+      if (ioEdit || ioSaving) return;
       ioData = d;
       // 元数据刷新后行窗口仍有效（行文件按 sheetId 寻址），只重绘外壳
       renderIoPage();
@@ -3901,6 +4037,7 @@
   }
 
   async function loadIoRowsTail(sheet) {
+    const win = ioWin;
     // 首次加载当前分表：优先用持久缓存秒开（缓存窗口的末尾=最新行数才有效），否则取末尾 800 行
     // 注意：缓存命中时【不能】在这里调 renderIoPage——外层 renderIoPage 调用帧还在继续，
     // 同步回调会让外层再渲染一遍，表格就会上下叠两份（v93 重复渲染 bug 根因）。
@@ -3922,8 +4059,10 @@
       else { const first = await api('POST', '/api/io-rows', { sheetId: sheet.id, from: 0, to: 1 }); total = first.total; }
       const from = Math.max(0, total - 800);
       const res = await api('POST', '/api/io-rows', { sheetId: sheet.id, from, to: total });
+      if (ioWin !== win || sheet.id !== ioSheetId) return;
       ioWin = { sheetId: sheet.id, from, total, rows: res.rows, loading: false, capReached: false, err: '' };
     } catch (e) {
+      if (ioWin !== win || sheet.id !== ioSheetId) return;
       ioWin = { sheetId: sheet.id, from: 0, total: 0, rows: [], loading: false, capReached: true, err: e.message };
     }
     cacheIoWindow();
@@ -4106,6 +4245,8 @@
   }
 
   function renderIoPage() {
+    const focused = document.activeElement?.matches('.io-search') ? document.activeElement : null;
+    const draft = focused && { value: focused.value, start: focused.selectionStart, end: focused.selectionEnd };
     const box = $('#io-content');
     const info = $('#io-info');
     info.innerHTML = '';
@@ -4125,8 +4266,9 @@
     ioSheetId = sheet ? sheet.id : '';
 
     // 工具栏（同业绩报表 月业绩/月到款 形式）：分表标签在工具栏一行内 + 序列号选择 + 上传（admin）+ 导出
-    const editing = ioEdit && ioEdit.sheetId === sheet.id;
+    const editing = ioEdit && ioEdit.sheetId === sheet?.id;
     const confirmLeaveEdit = () => {
+      if (ioSaving) return false;
       if (!ioEdit) return true;
       const tb = $('#io-content tbody');
       const newHas = tb ? Array.from(tb.querySelectorAll('tr.io-new-row')).some((tr) => {
@@ -4142,7 +4284,8 @@
       (book.sheets || []).forEach((s) => {
         const t = el('button', 'price-tab' + (s.id === ioSheetId ? ' active' : ''), s.name);
         t.onclick = () => {
-          if (s.id !== ioSheetId && !confirmLeaveEdit()) return;
+          if (s.id === ioSheetId || !confirmLeaveEdit()) return;
+          ioQuery = ''; ioPage = 0; clearTimeout(ioTimer);
           ioSheetId = s.id;
           ioWin = { sheetId: '', from: 0, total: 0, rows: [], loading: false, capReached: false, err: '' };
           renderIoPage();
@@ -4160,6 +4303,7 @@
       });
       sel.onchange = () => {
         if (!confirmLeaveEdit()) { sel.value = ioBookId; return; }
+        ioQuery = ''; ioPage = 0; clearTimeout(ioTimer);
         ioBookId = sel.value;
         ioSheetId = '';
         ioWin = { sheetId: '', from: 0, total: 0, rows: [], loading: false, capReached: false, err: '' };
@@ -4184,9 +4328,15 @@
         bar.appendChild(el('span', 'io-saving', '💾 保存中…（' + ioSaving.pending + ' 行）'));
       } else if (!ioEdit || ioEdit.sheetId !== sheet.id) {
         const bEdit = el('button', 'io-edit-btn', '✏️ 开始修改');
+        bEdit.disabled = dailySheet(sheet) && ioWin.sheetId !== sheet.id;
         bEdit.onclick = async () => {
           try {
             const r = await api('POST', '/api/io-item', { action: 'lock', sheetId: sheet.id, op: 'acquire' });
+            if (sheet.id !== ioSheetId || (dailySheet(sheet) && r.version !== ioWin.version)) {
+              ioReleaseLock(sheet.id);
+              refreshIo();
+              return;
+            }
             ioEdit = { sheetId: sheet.id, dirty: new Map(), newRows: [], hasLock: true, baseVersion: (r && r.version) != null ? r.version : (sheet.version || 0) };
             startIoLockHeartbeat(sheet);
             renderIoPage();
@@ -4242,10 +4392,18 @@
     }
     box.appendChild(subBar);
 
-    // 行窗口：当前分表未加载 → 先取末尾 800 行（最新位置）
-    if (ioWin.sheetId !== sheet.id && !ioWin.loading) {
-      ioWin.loading = true;
-      loadIoRowsTail(sheet).finally(() => { ioWin.loading = false; });
+    if (dailySheet(sheet)) {
+      showDaily(sheet, subBar, editing);
+      if (draft) {
+        const field = subBar.querySelector('.io-search');
+        field.value = draft.value;
+        field.focus({ preventScroll: true });
+        field.setSelectionRange(draft.start, draft.end);
+      }
+    } else if (ioWin.sheetId !== sheet.id && !ioWin.loading) {
+      const win = ioWin;
+      win.loading = true;
+      loadIoRowsTail(sheet).finally(() => { win.loading = false; });
     }
     const windowReady = ioWin.sheetId === sheet.id;
 
@@ -4254,7 +4412,7 @@
     const colCls = (h) => (/日期|时间/.test(h) ? ' io-col-date' : (/序号|编号|(^|[^A-Za-z])SN/i.test(h) ? ' io-col-sn' : ''));
     const wrap = el('div', 'io-table-wrap');
     if (!windowReady) {
-      wrap.appendChild(el('div', 'modal-hint', ioWin.err ? ('加载失败：' + ioWin.err) : '加载行数据中…'));
+      wrap.appendChild(el('div', 'modal-hint', ioWin.err ? ('加载失败：' + ioWin.err) : '查询中…'));
       box.appendChild(wrap);
       return;
     }
@@ -4269,7 +4427,7 @@
     const editMarkDirty = (absIdx, ci, text) => {
       if (!ioEdit) return;
       const cur = ioEdit.dirty.get(absIdx);
-      const base = cur || (ioWin.rows[absIdx - ioWin.from] ? ioWin.rows[absIdx - ioWin.from].v.slice() : []);
+      const base = cur || ioWin.rows[ioRowIndex(absIdx)].v.slice();
       base[ci] = text;
       ioEdit.dirty.set(absIdx, base);
     };
@@ -4304,7 +4462,7 @@
     };
     ioWin.rows.forEach((r, ri) => {
       const tr = el('tr');
-      const absIdx = ioWin.from + ri;
+      const absIdx = ioWin.filtered ? r.idx : ioWin.from + ri;
       cols.forEach((h, ci) => {
         const td = el('td', (colCls(String(h))).trim());
         td.textContent = /日期|时间/.test(String(h || '')) ? ioTrimTime((r.v || [])[ci]) : ((r.v || [])[ci] == null ? '' : (r.v || [])[ci]);
@@ -4318,8 +4476,7 @@
     // 填入 PN/SN 等内容后「日期」自动生成为当天——格式 YYYY-MM-DD，仍可点日历改；
     // 把该行内容全部清空（含备注）则日期也自动清掉，行变回空行、不会被提交）
     const dateCi = cols.findIndex((h) => /日期|时间/.test(String(h)));
-    const p2 = (n) => String(n).padStart(2, '0');
-    const todayStr = new Date().getFullYear() + '-' + p2(new Date().getMonth() + 1) + '-' + p2(new Date().getDate());
+    const todayStr = beijingDay();
     const contentCis = cols.map((h, ci) => ({ h, ci })).filter((x) => !/序号|第.{0,4}个|日期|时间|合计|总数/.test(String(x.h || '')));
     const ioBuildBlankRow = (seqNo) => {
       const tr = el('tr', 'io-new-row');
@@ -4431,7 +4588,8 @@
       const last = ioWin.rows.length ? ioWin.rows[ioWin.rows.length - 1] : { v: [] };
       seqIdx = cols.findIndex((h) => /序号|第.{0,4}个/.test(String(h)));
       const lastSeq = seqIdx >= 0 ? String((last.v || [])[seqIdx] == null ? '' : (last.v || [])[seqIdx]).trim() : '';
-      if (/^\d+$/.test(lastSeq)) nextSeqNo = Number(lastSeq) + 1;
+      const seq = ioWin.filtered ? String(ioWin.lastSeq ?? '') : lastSeq;
+      if (/^\d+$/.test(seq)) nextSeqNo = Number(seq) + 1;
     }
     if (editing) {
       for (let n = 0; n < 5; n++) tbody.appendChild(ioBuildBlankRow(nextSeqNo != null ? nextSeqNo + n : null));
@@ -4491,11 +4649,13 @@
       }
       if (wrap.scrollTop > 80 || ioWin.loading || ioWin.capReached || ioWin.from <= 0 || ioWin.sheetId !== sheet.id) return;
       ioWin.loading = true;
+      const targetWindow = ioWin;
       const want = Math.min(1000, ioWin.from);
       const prevH = wrap.scrollHeight;
       const prevTop = wrap.scrollTop;
       try {
         const res = await api('POST', '/api/io-rows', { sheetId: sheet.id, from: ioWin.from - want, to: ioWin.from });
+        if (targetWindow !== ioWin || ioEdit) return;
         ioWin.rows = res.rows.concat(ioWin.rows);
         ioWin.from -= want;
         if (ioWin.rows.length >= 20000) ioWin.capReached = true;
@@ -4504,7 +4664,7 @@
         const nw = $('#io-content .io-table-wrap');
         if (nw) nw.scrollTop = nw.scrollHeight - prevH + prevTop; // 保持视口位置
       } catch (e) { /* 上翻失败静默，可继续翻 */ }
-      ioWin.loading = false;
+      targetWindow.loading = false;
     };
   }
 
@@ -4571,6 +4731,9 @@
   }
 
   // 编辑模式保存（观感实时）：先本地落位并立即回阅读界面，云端提交放后台；失败自动回编辑模式且改动原样保留
+  function ioRowIndex(idx) {
+    return ioWin.filtered ? ioWin.rows.findIndex(r => r.idx === idx) : idx - ioWin.from;
+  }
   async function saveIoEdits(sheet) {
     if (!ioEdit || ioEdit.sheetId !== sheet.id) return;
     const tbody = $('#io-content tbody');
@@ -4587,14 +4750,14 @@
     const snapshot = {
       dirty: new Map(ioEdit.dirty),
       newRows: newRows.map((v) => v.slice()),
-      rows: ioWin.rows.slice(),
+      rows: ioWin.rows.map(r => ({ ...r })),
       from: ioWin.from,
       total: ioWin.total,
       baseVersion: ioEdit.baseVersion,
     };
     // 乐观落位：已改行写回窗口；新行进窗口尾部
     snapshot.dirty.forEach((values, idx) => {
-      const ri = idx - ioWin.from;
+      const ri = ioRowIndex(idx);
       if (ri >= 0 && ri < ioWin.rows.length) ioWin.rows[ri].v = values.slice();
     });
     newRows.forEach((v) => ioWin.rows.push({ v: v.slice(), at: Date.now(), by: me.username }));
@@ -4604,7 +4767,7 @@
     cacheIoWindow();
     (ioData.books || []).forEach((b) => {
       const s = (b.sheets || []).find((x) => x.id === sheet.id);
-      if (s) s.rowCount = ioWin.total;
+      if (s && !ioWin.filtered) s.rowCount = ioWin.total;
     });
     renderIoPage(); // 立即回阅读界面
     try {
@@ -4613,6 +4776,10 @@
       ioSaving = null;
       stopIoLockHeartbeat();
       ioReleaseLock(sheet.id); // 保存完成：释放编辑锁（其他人现在可以进入编辑）
+      if (dailySheet(sheet)) {
+        ioTodayCache.clear();
+        if (ioSheetId === sheet.id) ioWin = { sheetId: '', rows: [] };
+      }
       refreshIo(); // 重拉元数据/版本并刷新当前视图：所有人的表格对齐到最新数据
       renderIoPage(); // 「保存中…」标记消失（行内容与云端一致，无需重拉）
     } catch (e) {
@@ -4634,7 +4801,7 @@
       ioWin.total = snapshot.total;
       (ioData.books || []).forEach((b) => {
         const s = (b.sheets || []).find((x) => x.id === sheet.id);
-        if (s) s.rowCount = snapshot.total;
+        if (s && !ioWin.filtered) s.rowCount = snapshot.total;
       });
       ioEdit = { sheetId: sheet.id, dirty: snapshot.dirty, newRows: [], hasLock: true, baseVersion: snapshot.baseVersion };
       startIoLockHeartbeat(sheet); // 回编辑模式：恢复心跳（锁仍持有）
