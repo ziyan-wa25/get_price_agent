@@ -297,6 +297,9 @@
     perfData = null;
     noStockData = null;
     todoData = null;
+    todoKind = 'personal';
+    $('#recv-summary')?.remove();
+    $('#pay-summary')?.remove();
     payData = null;
     stockQtySort = null;
     prefs = null;
@@ -1731,10 +1734,11 @@
   function renderRecvPage() {
     const box = $('#recv-content');
     // 在清空重建之前记住检索框焦点与光标位置（否则每敲一个字母就因重渲染丢焦点，表现为“输入一个字母就卡住”）
-    const prevSearch = box.querySelector('.recv-client-input');
+    const prevSearch = $('#recv-page').querySelector('.recv-client-input');
     const searchHadFocus = !!(prevSearch && document.activeElement === prevSearch);
     const searchCaret = searchHadFocus ? prevSearch.selectionStart : null;
     box.innerHTML = '';
+    $('#recv-summary')?.remove();
     if (!recvData) return;
     const info = $('#recv-info');
     info.innerHTML = '';
@@ -1773,6 +1777,10 @@
     bExport.classList.add('desk-only'); // 手机端隐藏
     bExport.onclick = exportRecvExcel;
     bar.appendChild(bExport);
+    bar.id = 'recv-summary';
+    const rows = recvVisible();
+    const sum = rows.reduce((acc, r) => acc + (Number(r.amount) || 0), 0);
+    bar.appendChild(el('strong', 'qc-total-num', '总金额 ¥ ' + fmtAmount(Math.round(sum * 10000) / 10000)));
     // 往来客户检索：过滤表格显示与导出范围（配合全选，快速导出某客户的明细）
     const searchWrap = el('span', 'recv-filter');
     searchWrap.appendChild(el('span', 'stock-hint', '🔎 往来客户检索'));
@@ -1796,7 +1804,7 @@
     };
     searchWrap.appendChild(inClient);
     bar.appendChild(searchWrap);
-    box.appendChild(bar);
+    box.before(bar);
     // 恢复检索框焦点与光标（修复“输入一个字母就卡住”）
     if (searchHadFocus) {
       inClient.focus();
@@ -1813,7 +1821,6 @@
       box.appendChild(fi);
     }
 
-    const rows = recvVisible();
     if (recvDateSort !== 0) {
       // 点「日期」表头排序：日期为 ISO 格式（2025-04-21），字典序即时间序；同日期按 id 稳定
       const cmp = (a, b) => String(a.date || '').localeCompare(String(b.date || '')) || String(a.id || '').localeCompare(String(b.id || ''));
@@ -1906,17 +1913,6 @@
       const td = el('td', 'modal-hint', '没有你经手的应收明细（数据由管理员/库存上传员导入，经手人需与账号名完全一致）');
       td.colSpan = heads.length + 1;
       tr.appendChild(td);
-      tbody.appendChild(tr);
-    } else {
-      // 表格底部合计：当前查看范围（本人 / 筛选的经手人）的应收增加求和
-      const sum = rows.reduce((acc, r) => acc + (Number(r.amount) || 0), 0);
-      const tr = el('tr', 'qc-total-row');
-      const tdLabel = el('td', 'num', '合计');
-      tdLabel.colSpan = 6;
-      tr.appendChild(tdLabel);
-      tr.appendChild(el('td', 'num qc-total-num', fmtAmount(Math.round(sum * 10000) / 10000)));
-      tr.appendChild(el('td', '', ''));
-      tr.appendChild(el('td', '', ''));
       tbody.appendChild(tr);
     }
     tbl.appendChild(tbody);
@@ -3571,6 +3567,8 @@
 
   // ---------- 代办事项（每人自己的数据；完成后进历史，按完成时间倒序） ----------
   let todoData = null;
+  let todoKind = 'personal';
+  const todoKinds = { personal: '个人事项', loan: '借库产品统计', invoice: '欠票统计', expense: '报销' };
   let todoView = 'active'; // 待办视图：active=今日待办 / done=完成归档（刷新后保持所在标签）
 
   async function loadTodos() {
@@ -3596,24 +3594,33 @@
     const box = $('#todo-content');
     const info = $('#todo-info');
     info.innerHTML = '';
-    info.appendChild(el('span', 'stock-import-time', '代办事项（个人数据，每人各自维护）'));
+    const kind = todoKind;
+    const personal = kind === 'personal';
+    for (const [key, title] of Object.entries(todoKinds)) {
+      const tab = el('button', 'todo-filter' + (kind === key ? ' active' : ''), title);
+      tab.onclick = () => { todoKind = key; todoView = 'active'; renderTodoPage(); };
+      info.appendChild(tab);
+    }
     const d = todoData || { items: [] };
     const all = d.items || [];
-    const active = all.filter((t) => !t.done); // 数组顺序 = 云端保存的顺序（拖动后即用户顺序）
-    const done = all.filter((t) => t.done).sort((a, b) => b.doneAt - a.doneAt);
+    const current = all.filter(t => (t.kind || 'personal') === kind);
+    const canComplete = (d.complete || []).includes(kind);
+    const active = current.filter((t) => !t.done); // 数组顺序 = 云端保存的顺序（拖动后即用户顺序）
+    const done = current.filter((t) => t.done).sort((a, b) => b.doneAt - a.doneAt);
     box.innerHTML = '';
 
     // 输入栏：输入 + 添加（回车同效）
     const composer = el('div', 'todo-composer');
     const inp = el('input');
     inp.maxLength = 500;
-    inp.placeholder = '添加一件待办…';
+    inp.placeholder = personal ? '添加一件待办…' : '请输入' + todoKinds[kind] + '内容';
+    if (!personal) composer.appendChild(el('strong', '', d.username));
     const bAdd = el('button', 'todo-add-btn', '＋ 添加');
     const add = async () => {
       const text = inp.value.trim();
       if (!text) { inp.focus(); return; }
       try {
-        await api('POST', '/api/todo-item', { action: 'add', text });
+        await api('POST', '/api/todo-item', { action: 'add', kind, text });
         inp.value = '';
         todoView = 'active';
         refreshTodos();
@@ -3629,7 +3636,7 @@
     const card = el('div', 'todo-card');
     const toolbar = el('div', 'todo-toolbar');
     const count = el('span', 'todo-count', '');
-    const tabA = el('button', 'todo-filter', '今日待办');
+    const tabA = el('button', 'todo-filter', personal ? '今日待办' : '待完成');
     const tabD = el('button', 'todo-filter', '完成归档');
     toolbar.appendChild(count);
     toolbar.appendChild(tabA);
@@ -3650,7 +3657,7 @@
       tabD.classList.toggle('active', todoView === 'done');
       count.textContent = todoView === 'active' ? ('待完成 ' + active.length + ' 项') : ('已完成 ' + done.length + ' 项');
       fSum.textContent = todoView === 'active' ? (active.length ? '还有 ' + active.length + ' 项未完成' : '当前没有未完成任务 ✓') : ('共完成 ' + done.length + ' 项');
-      fHint.textContent = todoView === 'active' ? '拖动 ⋮⋮ 排序 · 完成自动归档' : '按完成时间倒序 · 可删除记录';
+      fHint.textContent = todoView === 'done' ? '按完成时间倒序' : !canComplete ? '等待授权成员确认' : personal ? '拖动 ⋮⋮ 排序 · 完成自动归档' : '完成自动归档';
       listEl.innerHTML = '';
       const rows = todoView === 'active' ? active : done;
       if (!rows.length) {
@@ -3662,7 +3669,7 @@
         const isDone = todoView === 'done';
         const row = el('div', 'todo-row' + (isDone ? ' done-row' : ''));
         row.dataset.id = t.id;
-        if (!isDone) {
+        if (personal && !isDone) {
           // 拖动排序（同设置/收藏夹模式：按住 ⋮⋮ 才整行可拖，dragover 实时让位，dragend 统一提交云端）
           const handle = el('button', 'todo-handle', '⋮⋮');
           handle.title = '按住拖动调整顺序';
@@ -3692,7 +3699,8 @@
           row.appendChild(handle);
         }
         const check = el('button', 'todo-check', isDone ? '✓' : '');
-        check.title = isDone ? '标记为未完成' : '完成';
+        check.disabled = !canComplete;
+        check.title = !canComplete ? '缺少完成与恢复权限' : isDone ? '标记为未完成' : '完成';
         check.onclick = () => {
           // 乐观更新：先改本地缓存立即重绘（点击即消失/出现，不等网络），后台同步云端，失败回滚
           const prevDone = t.done;
@@ -3706,6 +3714,7 @@
         };
         row.appendChild(check);
         const bodyDiv = el('div', 'todo-body');
+        if (!personal) row.appendChild(el('strong', '', t.by));
         bodyDiv.appendChild(el('div', 'todo-text', t.text));
         if (isDone) bodyDiv.appendChild(el('div', 'todo-meta', '完成于 ' + new Date(t.doneAt).toLocaleString('zh-CN')));
         row.appendChild(bodyDiv);
@@ -3720,7 +3729,7 @@
             .then(() => refreshTodos())
             .catch((e) => { if (idx >= 0) all.splice(Math.min(idx, all.length), 0, t); renderTodoPage(); alert('删除失败：' + e.message); });
         };
-        row.appendChild(del);
+        if (t.by === d.username) row.appendChild(del);
         listEl.appendChild(row);
       });
     };
@@ -4734,9 +4743,20 @@
     const d = payData || { rows: [], canAdmin: false, users: [] };
     box.innerHTML = '';
     const payNum = (s) => { const n = Number(String(s || '').replace(/,/g, '')); return Number.isFinite(n) ? n : 0; };
+    const bar = el('div', 'stock-toolbar');
+    const total = el('strong', 'qc-total-num');
+    const updateTotal = () => {
+      const rows = d.canAdmin && payBatch ? payEditRows : d.rows || [];
+      const sum = rows.reduce((acc, row) => acc + payNum(row.amount), 0);
+      total.textContent = '总金额 ¥ ' + fmtAmount(Math.round(sum * 10000) / 10000);
+    };
+    updateTotal();
+    bar.appendChild(total);
+    $('#pay-summary')?.remove();
+    bar.id = 'pay-summary';
+    box.before(bar);
     if (d.canAdmin && payBatch) {
       // 批量修改模式（界面内联，同库存表批量修改）：悬浮工具条 保存/取消
-      const bar = el('div', 'stock-toolbar sticky');
       const bSave = el('button', 'primary', '💾 保存全部');
       bSave.onclick = async () => {
         bSave.disabled = true;
@@ -4754,7 +4774,6 @@
       bCancel.onclick = () => { payBatch = false; payEditRows = null; renderPayPage(); };
       bar.appendChild(bSave);
       bar.appendChild(bCancel);
-      box.appendChild(bar);
       box.appendChild(el('div', 'modal-hint', '批量修改：经手人必须从系统已有人员中选择；日期必填（点格子用日历选）。改 / 增 / 删完后点「保存全部」一次性生效。'));
       const tbl = el('table', 'stock-table pay-table');
       const trh = el('tr');
@@ -4778,7 +4797,7 @@
         tr.appendChild(tdU);
         ['date', 'company', 'amount', 'note'].forEach((k) => {
           const td = el('td');
-          const inp = stockCellInput(r[k] || '', () => { r[k] = inp.value; });
+          const inp = stockCellInput(r[k] || '', () => { r[k] = inp.value; if (k === 'amount') updateTotal(); });
           if (k === 'date') { inp.type = 'date'; inp.style.width = '150px'; } // 日历选择
           td.appendChild(inp);
           tr.appendChild(td);
@@ -4800,11 +4819,9 @@
       return;
     }
     if (d.canAdmin) {
-      const bar = el('div', 'stock-toolbar');
       const bEdit = el('button', 'primary', '✏️ 批量修改');
       bEdit.onclick = () => { payBatch = true; payEditRows = (d.rows || []).map((r) => ({ ...r })); renderPayPage(); };
-      bar.appendChild(bEdit);
-      box.appendChild(bar);
+      bar.prepend(bEdit);
     }
     const rows = [...(d.rows || [])].sort((a, b) => (a.by === b.by
       ? (a.date === b.date ? 0 : (a.date > b.date ? 1 : -1))
@@ -5140,6 +5157,7 @@
       const tdOp = el('td', 'col-dp-op');
       tdOp.dataset.label = '操作';
       const bDel = el('button', 'fav-del', '🗑');
+      bDel.textContent = '删除';
       bDel.title = '删除这条申请（含已过期的），删除后不可恢复';
       bDel.onclick = async () => {
         if (!confirm('删除「' + it.by + '」在 ' + it.date + ' 的外派申请？删除后不可恢复。')) return;
