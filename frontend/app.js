@@ -1731,6 +1731,28 @@
     return d < cutoff;
   }
 
+  function pinSummary(box, bar) {
+    box.summaryObserver?.disconnect();
+    bar.classList.add('sticky');
+    box.prepend(bar);
+    const measure = () => {
+      if (bar.offsetHeight) box.style.setProperty('--summary-height', bar.offsetHeight + 'px');
+    };
+    measure();
+    if (window.ResizeObserver) {
+      box.summaryObserver = new ResizeObserver(measure);
+      box.summaryObserver.observe(bar);
+    }
+  }
+
+  function moneyTotal(rows) {
+    const units = rows.reduce((sum, row) => {
+      const n = Number(String(row.amount ?? '').replace(/[,，￥¥\s]/g, ''));
+      return sum + (Number.isFinite(n) ? Math.round(n * 10000) : 0);
+    }, 0);
+    return '总计金额 ¥ ' + (units / 10000).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+  }
+
   function renderRecvPage() {
     const box = $('#recv-content');
     // 在清空重建之前记住检索框焦点与光标位置（否则每敲一个字母就因重渲染丢焦点，表现为“输入一个字母就卡住”）
@@ -1779,8 +1801,7 @@
     bar.appendChild(bExport);
     bar.id = 'recv-summary';
     const rows = recvVisible();
-    const sum = rows.reduce((acc, r) => acc + (Number(r.amount) || 0), 0);
-    bar.appendChild(el('strong', 'qc-total-num', '总金额 ¥ ' + fmtAmount(Math.round(sum * 10000) / 10000)));
+    bar.appendChild(el('strong', 'stock-total-inline', moneyTotal(rows)));
     // 往来客户检索：过滤表格显示与导出范围（配合全选，快速导出某客户的明细）
     const searchWrap = el('span', 'recv-filter');
     searchWrap.appendChild(el('span', 'stock-hint', '🔎 往来客户检索'));
@@ -1804,7 +1825,7 @@
     };
     searchWrap.appendChild(inClient);
     bar.appendChild(searchWrap);
-    box.before(bar);
+    pinSummary(box, bar);
     // 恢复检索框焦点与光标（修复“输入一个字母就卡住”）
     if (searchHadFocus) {
       inClient.focus();
@@ -4744,17 +4765,16 @@
     box.innerHTML = '';
     const payNum = (s) => { const n = Number(String(s || '').replace(/,/g, '')); return Number.isFinite(n) ? n : 0; };
     const bar = el('div', 'stock-toolbar');
-    const total = el('strong', 'qc-total-num');
+    const total = el('strong', 'stock-total-inline');
     const updateTotal = () => {
       const rows = d.canAdmin && payBatch ? payEditRows : d.rows || [];
-      const sum = rows.reduce((acc, row) => acc + payNum(row.amount), 0);
-      total.textContent = '总金额 ¥ ' + fmtAmount(Math.round(sum * 10000) / 10000);
+      total.textContent = moneyTotal(rows);
     };
     updateTotal();
     bar.appendChild(total);
     $('#pay-summary')?.remove();
     bar.id = 'pay-summary';
-    box.before(bar);
+    pinSummary(box, bar);
     if (d.canAdmin && payBatch) {
       // 批量修改模式（界面内联，同库存表批量修改）：悬浮工具条 保存/取消
       const bSave = el('button', 'primary', '💾 保存全部');
