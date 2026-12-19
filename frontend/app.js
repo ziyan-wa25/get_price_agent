@@ -4016,6 +4016,20 @@
     return String(v).trim();
   }
 
+  // 入/出库记录的数量后固定为一个备注字段，其余工作表保留原来的列结构。
+  function ioRemarkIndex(name, columns) {
+    if (!/入库记录|出库记录/.test(String(name || ''))) return -1;
+    const qty = columns.findIndex(h => /^(数量|件数)$/.test(String(h || '').trim()));
+    return qty < 0 ? -1 : qty + 1;
+  }
+  function ioRemarkText(values, index) {
+    return values.slice(index).map(v => String(v ?? '')).filter(v => v.trim() !== '').join('\n');
+  }
+  function ioDisplayColumns(name, columns) {
+    const index = ioRemarkIndex(name, columns);
+    return index < 0 ? columns : [...columns.slice(0, index), '备注'];
+  }
+
   // 显示层去时间：旧数据/文本日期里带 "HH:MM" 的统一只显示年月日（保存编辑时会写回截断后的值）
   function ioTrimTime(str) {
     return String(str == null ? '' : str).replace(/\s+\d{1,2}:\d{2}(:\d{2})?\s*$/, '').trim();
@@ -4401,7 +4415,7 @@
           // 双行表头识别：表头行存在跨列合并（大类）且下一行对应列全是文本子名（如 外地→名称/地址）时，
           // 列名合并为「大类-子名」，数据从第三行开始（该行是子表头，不是数据）
           const hasColMerge = merges.some((m) => m && m.s && m.e && m.s.r === headerRow && m.e.r === headerRow && m.e.c > m.s.c);
-          if (hasColMerge && startIdx < grid.length) {
+          if (hasColMerge && ioRemarkIndex(name, header) < 0 && startIdx < grid.length) {
             const nxt = (grid[startIdx] || []).map(ioCellStr);
             const overlapCols = [];
             merges.forEach((m) => {
@@ -4430,15 +4444,22 @@
               if (String(raw[j] != null ? raw[j] : '') !== '') { if (j > lastUsed) lastUsed = j; }
             }
           }
-          const cols = lastUsed + 1;
-          header = header.slice(0, cols);
+          const remarkIndex = ioRemarkIndex(name, header);
+          const cols = remarkIndex >= 0 ? remarkIndex + 1 : lastUsed + 1;
+          header = remarkIndex >= 0 ? ioDisplayColumns(name, header) : header.slice(0, cols);
           if (header.length > 60) header = header.slice(0, 60);
           const rows = [];
           for (let i = startIdx; i < grid.length; i++) {
             const raw = (grid[i] || []).map(ioCellStr);
             if (!raw.some((c) => c !== '')) continue;
             const v = [];
-            for (let j = 0; j < cols; j++) v.push(raw[j] || '');
+            for (let j = 0; j < cols; j++) {
+              if (j === remarkIndex) {
+                const remark = ioRemarkText(raw, remarkIndex);
+                if (remark.length > 500) throw new Error('「' + name + '」第 ' + (i + 1) + ' 行合并后的备注超过 500 字，无法无损导入');
+                v.push(remark);
+              } else v.push(raw[j] || '');
+            }
             rows.push(v);
           }
           if (rows.length > 500000) throw new Error('「' + name + '」超过 50 万行上限');
@@ -4722,8 +4743,12 @@
     }
     const tbl = el('table', 'stock-table io-table');
     const trh = el('tr');
-    const cols = sheet.columns || [];
-    cols.forEach((h) => trh.appendChild(el('th', (colCls(String(h))).trim(), h)));
+    const rawCols = sheet.columns || [];
+    const remarkIndex = ioRemarkIndex(sheet.name, rawCols);
+    const cols = ioDisplayColumns(sheet.name, rawCols);
+    const canStoreRemark = remarkIndex < 0 || remarkIndex < rawCols.length;
+    const remarkClass = ci => ci === remarkIndex ? ' io-remark-cell' : '';
+    cols.forEach((h, ci) => trh.appendChild(el('th', (colCls(String(h)) + remarkClass(ci)).trim(), h)));
     const thead = el('thead');
     thead.appendChild(trh);
     tbl.appendChild(thead);
@@ -4732,7 +4757,12 @@
       if (!ioEdit) return;
       const cur = ioEdit.dirty.get(absIdx);
       const base = cur || ioWin.rows[ioRowIndex(absIdx)].v.slice();
-      base[ci] = text;
+      if (ci === remarkIndex) {
+        if (ioRemarkText(base, remarkIndex) === text) return;
+        // 只有编辑备注本身才合并旧尾列；修改其他字段时完整保留原行尾部数据。
+        base[ci] = text;
+        for (let j = ci + 1; j < base.length; j++) base[j] = '';
+      } else base[ci] = text;
       ioEdit.dirty.set(absIdx, base);
     };
     // 取格值用 innerText（保留 Shift+Enter 格内换行）；jsdom 无 innerText 时回退 textContent
@@ -4744,6 +4774,10 @@
     // afterEdit：空白行用——内容变更后的联动钩子（内容出现→自动生成日期；内容全清→自动清掉日期，行变回空行不会被提交）
     // onQtyStar：数量格专用（仅新行）——填写「10*」触发拆分 10/1…10/10，组内任一格清空则整组清空
     const editAttachCell = (td, h, ci, absIdx, rowVals, afterEdit, onQtyStar) => {
+      if (ci === remarkIndex && !canStoreRemark) {
+        td.title = '旧分表尚未包含备注字段；再次导入时会添加备注列';
+        return;
+      }
       const hStr = String(h || '');
       const commit = () => {
         if (rowVals) rowVals[ci] = ioCellText(td); else editMarkDirty(absIdx, ci, ioCellText(td));
@@ -4776,8 +4810,9 @@
       }
       if (absIdx === context?.idx || absIdx === ioWin.restore?.idx) tr.classList.add('io-located');
       cols.forEach((h, ci) => {
-        const td = el('td', (colCls(String(h))).trim());
-        td.textContent = /日期|时间/.test(String(h || '')) ? ioTrimTime((r.v || [])[ci]) : ((r.v || [])[ci] == null ? '' : (r.v || [])[ci]);
+        const td = el('td', (colCls(String(h)) + remarkClass(ci)).trim());
+        const values = r.v || [];
+        td.textContent = ci === remarkIndex ? ioRemarkText(values, remarkIndex) : (/日期|时间/.test(String(h || '')) ? ioTrimTime(values[ci]) : (values[ci] ?? ''));
         if (editing) editAttachCell(td, h, ci, absIdx, null);
         tr.appendChild(td);
       });
@@ -4796,7 +4831,7 @@
       const rowVals = cols.map((h, ci) => (ci === seqIdx && seqNo != null ? String(seqNo) : ''));
       const tds = [];
       cols.forEach((h, ci) => {
-        const td = el('td', (colCls(String(h))).trim());
+        const td = el('td', (colCls(String(h)) + remarkClass(ci)).trim());
         td.textContent = rowVals[ci];
         tds.push(td);
         editAttachCell(td, h, ci, -1, rowVals, () => {
@@ -5074,6 +5109,12 @@
         if (/序号|第.{0,4}个/.test(h)) return false; // 纯空白行（仅自动序号）不提交
         return String(c || '').trim() !== '';
       }));
+    // 旧接口每个字段最多保存 500 字，避免合并备注后发生静默截断。
+    const remarkIndex = ioRemarkIndex(sheet.name, sheet.columns || []);
+    if (remarkIndex >= 0 && [...updates.map(u => u.values), ...newRows].some(v => String(v[remarkIndex] ?? '').length > 500)) {
+      alert('备注最多支持 500 字，请调整后再保存。');
+      return;
+    }
     if (!updates.length && !newRows.length) { const sid = ioEdit.sheetId; ioEdit = null; stopIoLockHeartbeat(); if (sid) ioReleaseLock(sid); renderIoPage(); return; }
     // 快照：失败时回滚窗口并带着原改动回到编辑模式
     const snapshot = {

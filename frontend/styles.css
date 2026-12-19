@@ -642,6 +642,7 @@ tr.recv-row-overdue td.col-date-t { color: #d93025; font-weight: 700; }
 /* 列宽：日期/时间列放得下完整日期；序号/SN 列收窄 */
 .io-table th.io-col-date, .io-table td.io-col-date { min-width: 118px; white-space: nowrap; }
 .io-table th.io-col-sn, .io-table td.io-col-sn { width: 64px; min-width: 48px; }
+.io-table th.io-remark-cell, .io-table td.io-remark-cell { min-width: 144px; white-space: pre-wrap; overflow-wrap:anywhere; }
 .io-meta-th { color: #89909b; font-weight: 600; }
 .io-meta { color: #89909b; font-size: 12px; white-space: nowrap; }
 .io-append { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 10px; }
