@@ -266,7 +266,7 @@
   }
 
   function prefetchAll() {
-    // 登录后后台并行预取各页数据（全部只读 GET）：配合各页“缓存秒开”，切换页面不再等“加载中”
+    // 登录后限并发预取只读数据。
     const account = me;
     const queue = [loadIo, loadTodos, loadStock, loadRecv, loadInv, loadFav, loadApps, loadDispatch, loadPriceData, loadPerf, loadPayments, prefetchFavUsers, prefetchNoStock];
     async function warm() {
@@ -330,7 +330,9 @@
     ioEdit = ioSaving = null;
     stopIoLockHeartbeat();
     ioPollVer.clear();
-    ioRowCache = {};
+    ioTails.clear();
+    $('#io-content').replaceChildren();
+    ioWarmBook = null;
     ioTodayCache.clear();
     todoKind = 'personal';
     $('#recv-summary')?.remove();
@@ -351,6 +353,8 @@
     dragMachineId = null;
     history = [];
     $('#history-list').innerHTML = '';
+    $('#history-search').value = '';
+    $('#history-count').textContent = '';
     $('#price-content').innerHTML = '';
     $('#stock-content').innerHTML = '';
     $('#recv-content').innerHTML = '';
@@ -367,13 +371,16 @@
   }
 
   function showWelcome() {
-    const wrap = el('div', 'msg assistant');
-    const avatar = el('div', 'avatar', 'AI');
-    const content = el('div', 'assistant-content');
-    const p = el('div', 'reply-text', '您好，亲爱的' + (me && me.username ? me.username : '') + '，我是您的AI助手，让我们开始一天愉快的工作吧！');
-    content.appendChild(p);
-    wrap.appendChild(avatar);
-    wrap.appendChild(content);
+    const wrap = el('section', 'quote-start');
+    wrap.append(el('div', 'quote-kicker', '鑫潮海  /  报价工作台'), el('h2', '', '创建新报价'),
+      el('p', '', '输入机型、配件规格和数量，生成可编辑的报价单。'));
+    const links = el('div', 'quote-links');
+    for (const [id, name] of [['btn-prices','查询配件价格'],['btn-history','查看历史报价']]) {
+      const link = el('button', '', name + '  →');
+      link.onclick = () => document.getElementById(id).click();
+      links.appendChild(link);
+    }
+    wrap.appendChild(links);
     $('#messages').appendChild(wrap);
   }
 
@@ -389,6 +396,7 @@
   }
 
   function appendUserMsg(text) {
+    $('#messages .quote-start')?.remove();
     const wrap = el('div', 'msg user');
     wrap.appendChild(el('div', 'bubble', text));
     $('#messages').appendChild(wrap);
@@ -2080,11 +2088,14 @@
   function renderHistoryList() {
     const list = $('#history-list');
     list.innerHTML = '';
-    if (!history.length) {
-      list.appendChild(el('div', 'history-item', '暂无历史报价'));
+    const q = $('#history-search').value.trim().toLowerCase();
+    const visible = history.filter(h => !q || [h.clientName,h.machineName,h.machine,h.total,fmt(h.total)].join(' ').toLowerCase().includes(q));
+    $('#history-count').textContent = '共 ' + visible.length + ' 份报价';
+    if (!visible.length) {
+      list.appendChild(el('div', 'todo-empty', q ? '未找到匹配的报价' : '暂无历史报价'));
       return;
     }
-    history.forEach((h) => {
+    visible.forEach((h) => {
       const item = el('div', 'history-item');
       const d = new Date(h.createdAt);
       const dateStr = d.getMonth() + 1 + '-' + d.getDate() + ' ' +
@@ -2094,6 +2105,7 @@
       item.appendChild(el('div', 'hi-sub', dateStr));
       const del = el('button', 'hi-del', '✕');
       del.title = '删除这条历史报价';
+      del.setAttribute('aria-label', del.title);
       del.onclick = async (e) => {
         e.stopPropagation();
         if (!confirm('删除这条历史报价？删除后不可恢复。')) return;
@@ -2103,6 +2115,8 @@
         } catch (err) { alert(err.message); }
       };
       item.appendChild(del);
+      item.tabIndex = 0;
+      item.onkeydown = e => { if (e.target === item && e.key === 'Enter') openHistoryModal(h); };
       item.onclick = () => openHistoryModal(h);
       list.appendChild(item);
     });
@@ -3096,7 +3110,13 @@
   }
 
   function showPage(p) {
-    curPage = p; // 轮询判断当前页
+    curPage = p;
+    const titles = { chat:'智能报价', price:'配件价格表', history:'历史报价' };
+    $('#work-title').textContent = titles[p] || document.getElementById('btn-' + p)?.textContent.trim() || '工作台';
+    $('#work-date').textContent = new Date().toLocaleDateString('zh-CN', {year:'numeric',month:'long',day:'numeric',weekday:'long'});
+    $('#history-page').classList.toggle('hidden', p !== 'history');
+    $('#btn-history').classList.toggle('active', p === 'history');
+    if (p === 'history') { renderHistoryList(); loadHistory(); }
     $('#chat-page').classList.toggle('hidden', p !== 'chat');
     $('#price-page').classList.toggle('hidden', p !== 'price');
     $('#stock-page').classList.toggle('hidden', p !== 'stock');
@@ -3150,6 +3170,7 @@
       (b.sheets || []).forEach((s) => { if (s.id === sheetId) cur = s; });
     });
     if (!cur) { ioWin = { sheetId: '', rows: [] }; renderIoPage(); return; }
+    if (ioWin.tailKey && ioWin.tailKey !== dailyKey(cur)) { renderIoPage(); return; }
     if (ioWin.context && ioWin.version !== cur.version) {
       ioWin = { sheetId: '', rows: [] };
       renderIoPage();
@@ -3880,35 +3901,56 @@
   });
   let ioSaving = null; // 保存中标记：{ sheetId, pending }（乐观保存：界面已回阅读态，云端提交进行中）
 
-  // 行窗口持久缓存：已加载过的分表再次点开秒开，不再重新拉取（localStorage，超限淘汰最旧）
-  const IO_CACHE_KEY = 'io-row-cache-v2';
-  let ioRowCache = {};
-  try { ioRowCache = JSON.parse(localStorage.getItem(IO_CACHE_KEY) || '{}') || {}; } catch (e) { ioRowCache = {}; }
-  let ioCacheTimer = null;
-  function saveIoCache() {
-    clearTimeout(ioCacheTimer);
-    ioCacheTimer = setTimeout(() => {
-      try {
-        // 总量超限（约 3MB）→ 按保存时间从旧到新丢弃
-        let entries = Object.entries(ioRowCache).map(([k, v]) => [k, v.savedAt || 0]);
-        const keysNewToOld = entries.sort((a, b) => b[1] - a[1]).map((e) => e[0]);
-        const keep = {};
-        for (const k of keysNewToOld) {
-          keep[k] = ioRowCache[k];
-          if (JSON.stringify(keep).length > 3 * 1024 * 1024) delete keep[k];
-        }
-        ioRowCache = keep;
-        localStorage.setItem(IO_CACHE_KEY, JSON.stringify(ioRowCache));
-      } catch (e) { /* 存不下就算了（隐私模式/超限），内存缓存仍在 */ }
-    }, 300);
-  }
+  // 只在当前登录会话预取，限制同时下载的分表和常驻的行数。
+  const ioTails = new Map();
+  let ioWarmBook = null;
+  function dropIoCache(sheetId) { ioTails.delete(sheetId); }
   function cacheIoWindow() {
-    if (ioWin.context || ioWin.editRange || ioWin.filtered || !ioWin.sheetId || !ioWin.rows.length) return;
-    ioRowCache[ioWin.sheetId] = { from: ioWin.from, total: ioWin.total, rows: ioWin.rows, savedAt: Date.now() };
-    saveIoCache();
+    if (ioWin.editRange || ioWin.context || ioWin.filtered || ioWin.err) return;
+    const entry = ioTails.get(ioWin.sheetId);
+    if (entry && entry.key === ioWin.tailKey && ioWin.rows.length <= 800) {
+      entry.data = { from: ioWin.from, total: ioWin.total, rows: ioWin.rows };
+    }
   }
-  function dropIoCache(sheetId) {
-    if (sheetId && ioRowCache[sheetId]) { delete ioRowCache[sheetId]; saveIoCache(); }
+  function requestIoTail(sheet) {
+    const key = dailyKey(sheet);
+    const prior = ioTails.get(sheet.id);
+    if (prior?.key === key) return prior;
+    const account = me;
+    const entry = { key };
+    if (ioTails.size >= 12) ioTails.delete(ioTails.keys().next().value);
+    ioTails.set(sheet.id, entry);
+    entry.request = (async () => {
+      let total = Number(sheet.rowCount);
+      if (sheet.selfView || !Number.isFinite(total)) {
+        const first = await api('POST', '/api/io-rows', { sheetId: sheet.id, from: 0, to: 1 });
+        total = first.total;
+      }
+      if (me !== account) throw new Error('登录账号发生变化');
+      const from = Math.max(0, total - 800);
+      const res = total ? await api('POST', '/api/io-rows', { sheetId: sheet.id, from, to: total }) : { rows: [] };
+      return entry.data = { from, total, rows: res.rows };
+    })();
+    entry.request.catch(() => { if (ioTails.get(sheet.id) === entry) dropIoCache(sheet.id); });
+    return entry;
+  }
+  function warmIoSheets(book) {
+    if (!book) return;
+    const key = JSON.stringify([book.id, book.sheets.map(dailyKey)]);
+    if (ioWarmBook?.key === key) return;
+    const job = ioWarmBook = { key };
+    const account = me;
+    const queue = book.sheets.filter(s => s.id !== ioSheetId).sort((a,b) => Number(dailySheet(b)) - Number(dailySheet(a)));
+    async function worker() {
+      while (queue.length && ioWarmBook === job && account === me) {
+        const s = queue.shift();
+        try {
+          if (dailySheet(s)) await fetchDaily(s, '', 0);
+          else await requestIoTail(s).request;
+        } catch { /* 页面打开时可重试 */ }
+      }
+    }
+    worker(); worker();
   }
 
   function ioCellStr(v) {
@@ -4124,16 +4166,13 @@
 
   async function loadIo() {
     const box = $('#io-content');
+    if (ioEdit && box.querySelector('tbody')) return;
     if (ioData) { renderIoPage(); refreshIo(); return; } // 缓存秒开 + 后台静默刷新
     box.innerHTML = '';
     box.appendChild(el('div', 'modal-hint', '加载中…'));
     try {
       ioData = await api('GET', '/api/io');
       renderIoPage();
-      const first = ioData.books?.[0];
-      for (const s of (first?.sheets || []).filter(dailySheet).slice(0, 2)) {
-        if (s.id !== ioSheetId) fetchDaily(s, '', 0).catch(() => {});
-      }
     } catch (e) {
       box.innerHTML = '';
       const msg = /未知|不存在|404|Cannot/.test(e.message)
@@ -4156,29 +4195,16 @@
 
   async function loadIoRowsTail(sheet) {
     const win = ioWin;
-    // 首次加载当前分表：优先用持久缓存秒开（缓存窗口的末尾=最新行数才有效），否则取末尾 800 行
-    // 注意：缓存命中时【不能】在这里调 renderIoPage——外层 renderIoPage 调用帧还在继续，
-    // 同步回调会让外层再渲染一遍，表格就会上下叠两份（v93 重复渲染 bug 根因）。
-    // 缓存命中只更新 ioWin 并返回，由外层自然渲染。
-    const cached = ioRowCache[sheet.id];
-    const metaTotal = Number(sheet.rowCount);
-    // 「只看自己」视图：元数据 rowCount 是全量行数不可信 → 必须先问服务端拿过滤后的 total
-    const selfView = !!sheet.selfView;
-    if (!selfView && cached && Array.isArray(cached.rows) && cached.rows.length && Number.isFinite(metaTotal) && cached.total === metaTotal && cached.from + cached.rows.length === cached.total) {
-      ioWin = { sheetId: sheet.id, from: cached.from, total: cached.total, rows: cached.rows, loading: false, capReached: ioWin.capReached, err: '' };
-      return 'cache';
-    }
+    const entry = requestIoTail(sheet);
+    const apply = data => {
+      ioWin = { ...data, rows: data.rows.slice(), sheetId: sheet.id, tailKey: entry.key, loading: false, capReached: false, err: '' };
+      ioPollVer.set(sheet.id, sheet.version || 0);
+    };
+    if (entry.data) { apply(entry.data); return; }
     try {
-      let total;
-      if (selfView) {
-        const first = await api('POST', '/api/io-rows', { sheetId: sheet.id, from: 0, to: 1 });
-        total = first.total; // 服务端按 备注=自己 过滤后的行数
-      } else if (Number.isFinite(metaTotal)) total = metaTotal; // 元数据行数可信 → 少一次往返
-      else { const first = await api('POST', '/api/io-rows', { sheetId: sheet.id, from: 0, to: 1 }); total = first.total; }
-      const from = Math.max(0, total - 800);
-      const res = await api('POST', '/api/io-rows', { sheetId: sheet.id, from, to: total });
-      if (ioWin !== win || sheet.id !== ioSheetId) return;
-      ioWin = { sheetId: sheet.id, from, total, rows: res.rows, loading: false, capReached: false, err: '' };
+      const data = await entry.request;
+      if (ioWin !== win || sheet.id !== ioSheetId || ioTails.get(sheet.id) !== entry) return;
+      apply(data);
     } catch (e) {
       if (ioWin !== win || sheet.id !== ioSheetId) return;
       ioWin = { sheetId: sheet.id, from: 0, total: 0, rows: [], loading: false, capReached: true, err: e.message };
@@ -4368,7 +4394,9 @@
     const box = $('#io-content');
     const info = $('#io-info');
     info.innerHTML = '';
-    info.appendChild(el('span', 'stock-import-time', '出入库 · 一个序列号对应一份 Excel 工作簿，其中每个工作表是一个分表；行按时间正序，新行始终在最下方'));
+    const guide = el('details', 'io-guide');
+    guide.append(el('summary', '', '分表说明'), el('p', '', '每个序列号对应一个 Excel 工作簿，每个工作表对应一个分表。记录按时间排列，最新记录在底部。分表分别设置查看和编辑权限，管理员拥有全部权限。'));
+    info.appendChild(guide);
     const d = ioData || { books: [] };
     const books = d.books || [];
     box.innerHTML = '';
@@ -4386,6 +4414,9 @@
     // 工具栏（同业绩报表 月业绩/月到款 形式）：分表标签在工具栏一行内 + 序列号选择 + 上传（admin）+ 导出
     const editing = ioEdit && ioEdit.sheetId === sheet?.id;
     if (ioWin.context && (sheet?.id !== ioWin.sheetId || sheet.version !== ioWin.version)) {
+      ioWin = { sheetId: '', rows: [] };
+    }
+    if (sheet && !editing && !ioSaving && !dailySheet(sheet) && ioWin.sheetId === sheet.id && ioWin.tailKey && ioWin.tailKey !== dailyKey(sheet)) {
       ioWin = { sheetId: '', rows: [] };
     }
     const context = ioWin.context;
@@ -4434,12 +4465,12 @@
       bar.appendChild(sel);
     }
     if (d.canUpload) {
-      const bUp = el('button', 'primary', '📤 上传序列号表');
+      const bUp = el('button', 'primary', '上传序列号表');
       bUp.onclick = () => openIoUploadModal();
       bar.appendChild(bUp);
     }
     if (book) {
-      const bExp = el('button', '', '⬇️ 导出整本（原格式）');
+      const bExp = el('button', '', '导出整本（原格式）');
       bExp.onclick = () => exportIoBook(book);
       bar.appendChild(bExp);
     }
@@ -4449,7 +4480,7 @@
       if (ioSaving && ioSaving.sheetId === sheet.id) {
         bar.appendChild(el('span', 'io-saving', '💾 保存中…（' + ioSaving.pending + ' 行）'));
       } else if (!ioEdit || ioEdit.sheetId !== sheet.id) {
-        const bEdit = el('button', 'io-edit-btn', '✏️ 开始修改');
+        const bEdit = el('button', 'io-edit-btn', '开始修改');
         bEdit.disabled = dailySheet(sheet) && ioWin.sheetId !== sheet.id;
         bEdit.onclick = async () => {
           if (bEdit.disabled) return;
@@ -4513,10 +4544,10 @@
     let pager;
     const subBar = el('div', 'stock-toolbar');
     if (d.isAdmin) {
-      const bPerm = el('button', '', '👥 分表权限');
+      const bPerm = el('button', '', '分表权限');
       bPerm.onclick = () => openIoPermModal(sheet);
       subBar.appendChild(bPerm);
-      const bDelSheet = el('button', 'danger', '🗑 删分表');
+      const bDelSheet = el('button', 'danger', '删除分表');
       bDelSheet.onclick = async () => {
         if (!confirm('确定删除分表「' + sheet.name + '」吗？（不可恢复）')) return;
         try {
@@ -4528,7 +4559,7 @@
         } catch (e) { alert(e.message); }
       };
       subBar.appendChild(bDelSheet);
-      subBar.appendChild(el('span', 'stock-hint', '可见 / 可编辑名单按分表单独生效；admin 始终全权。'));
+      bPerm.title = '设置当前分表的查看和编辑权限';
     }
     box.appendChild(subBar);
 
@@ -4554,10 +4585,17 @@
       win.loading = true;
       loadIoRowsTail(sheet).finally(() => { win.loading = false; });
     }
+    warmIoSheets(book);
     const windowReady = ioWin.sheetId === sheet.id;
 
     // 数据表：列 = 上传文件表头（与导出文件一致，无系统附加列）
     // 列宽：日期/时间列加宽到能放下完整日期，序号/SN 列收窄
+    if (ioWin.err && windowReady) {
+      const retry = el('button', 'price-tab', '重新加载');
+      retry.onclick = () => { ioWin = { sheetId: '', rows: [] }; renderIoPage(); };
+      box.append(el('div','modal-hint',ioWin.err),retry);
+      return;
+    }
     const colCls = (h) => (/日期|时间/.test(h) ? ' io-col-date' : (/序号|编号|(^|[^A-Za-z])SN/i.test(h) ? ' io-col-sn' : ''));
     const wrap = el('div', 'io-table-wrap');
     if (!windowReady) {
@@ -4950,6 +4988,7 @@
       ioSaving = null;
       stopIoLockHeartbeat();
       ioReleaseLock(sheet.id); // 保存完成：释放编辑锁（其他人现在可以进入编辑）
+      dropIoCache(sheet.id);
       if (dailySheet(sheet)) {
         ioTodayCache.clear();
         if (ioSheetId === sheet.id) ioWin = { sheetId: '', rows: [] };
@@ -6714,6 +6753,8 @@
     if ($('#chat-page').classList.contains('hidden')) { showPage('chat'); return; }
     newChat();
   };
+  $('#btn-history').onclick = () => { document.body.classList.remove('m-drawer-open'); showPage('history'); };
+  $('#history-search').oninput = renderHistoryList;
   $('#btn-prices').onclick = () => showPage('price');
   $('#btn-stock').onclick = () => showPage('stock');
   $('#btn-recv').onclick = () => showPage('recv');
