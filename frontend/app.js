@@ -3166,6 +3166,7 @@
     $('#todo-page').classList.toggle('hidden', p !== 'todo');
     $('#pay-page').classList.toggle('hidden', p !== 'pay');
     $('#io-page').classList.toggle('hidden', p !== 'io');
+    $('#new-chat').classList.toggle('active', p === 'chat');
     $('#btn-prices').classList.toggle('active', p === 'price');
     $('#btn-stock').classList.toggle('active', p === 'stock');
     $('#btn-recv').classList.toggle('active', p === 'recv');
