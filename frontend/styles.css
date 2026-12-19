@@ -1159,13 +1159,16 @@ button:focus-visible, [tabindex]:focus-visible, select:focus-visible { outline:2
 .todo-toolbar { background:#fafdff; }
 .todo-owner { color:#233e63; }
 .todo-empty { color:#72839a; }
-#io-content { padding:14px; }
+#io-content, #perf-content { --panel-inset:14px; }
+#io-content { padding:var(--panel-inset); }
+#perf-content > .stock-toolbar { padding:var(--panel-inset) var(--panel-inset) 0; }
+#perf-content .perf-block-head { padding-inline:var(--panel-inset); }
 .io-guide { font-size:13px; color:var(--muted); line-height:1.8; }
 .io-guide p { padding-top:5px; }
 #io-content > .stock-toolbar:first-child { padding-bottom:11px; border-bottom:1px solid #e6ecf4; }
-#io-content > .stock-toolbar:first-child .price-tab { border-color:transparent; background:transparent; color:#49627e; font-size:14px; }
-#io-content > .stock-toolbar:first-child .price-tab:hover { background:#f3f6fa; }
-#io-content > .stock-toolbar:first-child .price-tab.active { background:var(--soft); color:#164fac; font-weight:600; }
+:is(#io-content, #perf-content) > .stock-toolbar:first-child .price-tab { border-color:transparent; background:transparent; color:#49627e; font-size:14px; }
+:is(#io-content, #perf-content) > .stock-toolbar:first-child .price-tab:hover { background:#f3f6fa; }
+:is(#io-content, #perf-content) > .stock-toolbar:first-child .price-tab.active { background:var(--soft); color:#164fac; font-weight:600; }
 #io-content .io-table-wrap { border-color:var(--rule); }
 #io-content .io-table thead th { box-shadow:0 3px 0 #eff4fa,inset 0 -1px var(--rule); }
 #history-page .price-toolbar { justify-content:space-between; }
@@ -1199,7 +1202,7 @@ button:focus-visible, [tabindex]:focus-visible, select:focus-visible { outline:2
  .work-head h1 { font-size:16px; }
  #work-date { font-size:11px; }
  .price-page { padding:8px; }
- #io-content { padding:8px; }
+ #io-content, #perf-content { --panel-inset:8px; }
  #todo-info { gap:6px; }
  #todo-info .todo-filter { font-size:12.5px; padding:8px 3px; }
  #todo-content .todo-composer { padding:7px; gap:4px; }
