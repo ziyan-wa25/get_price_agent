@@ -67,15 +67,17 @@
     return pendingReads.get(key);
   }
 
-  async function requestApi(method, path, body) {
+  async function requestApi(method, path, body, signal) {
     const headers = { 'Content-Type': 'application/json' };
     const t = impToken || token; // 模拟登录标签页用被模拟者的身份
     if (t) headers['Authorization'] = 'Bearer ' + t;
     const opts = { method, headers, body: body ? JSON.stringify(body) : undefined, cache: 'no-store' }; // 禁用 HTTP 缓存：换账号后绝不允许命中上一任用户的响应
+    if (signal) opts.signal = signal;
     let res;
     try {
       res = await fetch(API + path, opts);
     } catch (e) {
+      if (signal && signal.aborted) throw new Error('操作已取消');
       // Tauri 自定义协议在 Windows 上存在 https://api.localhost / http://api.localhost 两种形态：
       // 首选失败时自动换用另一种并记住（后续请求直接走可用形态）
       const alt = API === 'https://api.localhost' ? 'http://api.localhost' : (API === 'http://api.localhost' ? 'https://api.localhost' : '');
@@ -305,6 +307,8 @@
 
   // 切换账号时必须清空的按用户缓存 + 回到报价页
   function resetUserData() {
+    cancelIoExport();
+    cancelPayExport();
     stockData = null;
     stockBatchMode = null;
     stockEdits = {};
@@ -3031,15 +3035,19 @@
         }
       })();
 
-      // admin：邮件备份（每天定时把每个序列号的整本 Excel 发到配置邮箱；163/126 SMTP 授权码）
-      const mailTop = mkCollapse('邮件备份（每日自动发出入库 Excel）', false);
+      // 两套邮件设置独立保存和发送，各自的 SMTP、收件地址、时间、模板互不影响。
+      for (const mail of [
+        {label:'出入库',endpoint:'/api/io-item',body:'出入库 Excel 已自动备份（原格式，居中排版）。\n备份时间：{date} {time}\n附件共 {count} 个。'},
+        {label:'款项统计',endpoint:'/api/payment-mail',body:'款项统计 Excel 已自动备份（含明细及按经手人汇总）。\n备份时间：{date} {time}\n附件共 {count} 个。'},
+      ]) {
+      const mailTop = mkCollapse(mail.label + '邮件备份', false);
       body.appendChild(mailTop.head);
       body.appendChild(mailTop.sec);
       const secMail = mailTop.sec;
       (async () => {
         let cfg = { enabled: false, host: 'smtp.163.com', port: 465, user: '', to: '', dailyTime: '20:00', hasPass: false };
         try {
-          const r = await api('POST', '/api/io-item', { action: 'mail-get' });
+          const r = await api('POST', mail.endpoint, { action: 'mail-get' });
           cfg = Object.assign(cfg, r.cfg || {});
           secMail.innerHTML = '';
           const mkField = (label, val, ph, type) => {
@@ -3058,7 +3066,7 @@
           cbEn.type = 'checkbox';
           cbEn.checked = !!cfg.enabled;
           cbRow.appendChild(cbEn);
-          cbRow.appendChild(el('span', '', '每天自动备份（到点后由系统自动发出，无需电脑在线）'));
+          cbRow.appendChild(el('span', '', '每天自动备份' + mail.label + '（由服务器执行）'));
           secMail.appendChild(cbRow);
           const fHost = mkField('SMTP 服务器', cfg.host, 'smtp.163.com');
           const fPort = mkField('端口', String(cfg.port), '465（SSL）');
@@ -3082,13 +3090,14 @@
           timeRow.appendChild(timeVal);
           secMail.appendChild(timeRow);
           // 邮件主题/正文模板：{date}=年月日（主题必含）{time}=时分 {count}=附件数 {serials}=序列号列表
-          const fSubject = mkField('邮件主题（含 {date}）', cfg.subject || '[报价系统] 出入库备份 {date}', '[报价系统] 出入库备份 {date}');
+          const defaultSubject = '[报价系统] ' + mail.label + '备份 {date}';
+          const fSubject = mkField('邮件主题（含 {date}）', cfg.subject || defaultSubject, defaultSubject);
           const bodyRow = el('div', 'io-mail-row');
           bodyRow.appendChild(el('span', 'io-mail-label', '邮件正文'));
           const fBody = document.createElement('textarea');
           fBody.className = 'edit-input io-mail-body';
           fBody.rows = 4;
-          fBody.value = cfg.body || '出入库 Excel 已自动备份（原格式，居中排版）。\n备份时间：{date} {time}\n附件共 {count} 个。';
+          fBody.value = cfg.body || mail.body;
           bodyRow.appendChild(fBody);
           secMail.appendChild(bodyRow);
           secMail.appendChild(el('div', 'modal-hint', '主题/正文可用占位符：{date}=年月日、{time}=时分、{count}=附件个数。主题里若漏写 {date}，保存时会自动补到末尾（备份邮件必须能看出是哪天的）。'));
@@ -3111,25 +3120,28 @@
           });
           const bSave = mkMailBtn('💾 保存配置', true, async () => {
             try {
-              await api('POST', '/api/io-item', collectCfg());
+              await api('POST', mail.endpoint, collectCfg());
+              if(fPass.value){fPass.value='';fPass.placeholder='已保存（留空=不修改）';}
               alert('已保存');
             } catch (e) { alert(e.message); }
           });
           const bTest = mkMailBtn('✉️ 发送测试邮件', false, async () => {
             bTest.disabled = true;
             try {
-              await api('POST', '/api/io-item', collectCfg());
-              const r = await api('POST', '/api/io-item', { action: 'mail-send', mode: 'test' });
+              await api('POST', mail.endpoint, collectCfg());
+              if(fPass.value){fPass.value='';fPass.placeholder='已保存（留空=不修改）';}
+              const r = await api('POST', mail.endpoint, { action: 'mail-send', mode: 'test' });
               alert(r.message || '测试邮件已发送');
             } catch (e) { alert(e.message); }
             bTest.disabled = false;
           });
-          const bNow = mkMailBtn('📤 立即备份全部', false, async () => {
+          const bNow = mkMailBtn('📤 立即备份' + mail.label, false, async () => {
             bNow.disabled = true;
             statusNow.textContent = '生成并发送中…（大工作簿约需十几秒）';
             try {
-              await api('POST', '/api/io-item', collectCfg());
-              const r = await api('POST', '/api/io-item', { action: 'mail-send' });
+              await api('POST', mail.endpoint, collectCfg());
+              if(fPass.value){fPass.value='';fPass.placeholder='已保存（留空=不修改）';}
+              const r = await api('POST', mail.endpoint, { action: 'mail-send' });
               statusNow.textContent = '✅ ' + (r.message || '已发送');
             } catch (e) { statusNow.textContent = '❌ ' + e.message; }
             bNow.disabled = false;
@@ -3141,12 +3153,14 @@
           secMail.appendChild(btnRow);
           const statusNow = el('div', 'modal-hint', '');
           secMail.appendChild(statusNow);
-          secMail.appendChild(el('div', 'modal-hint', '发送时间按北京时间计算（服务器时区差异已校正）。163/126 邮箱：登录网页版邮箱 → 设置 → POP3/SMTP/IMAP → 开启服务并生成「授权码」，把授权码填在上面（不是邮箱登录密码）。收件邮箱可填多个。'));
+          secMail.appendChild(el('div', 'modal-hint', '最近一次自动备份：' + (r.lastSentDate || '暂无记录')));
+          secMail.appendChild(el('div', 'modal-hint', '发送时间按北京时间计算；云函数休眠时将在下一次请求时补发。163/126 邮箱：登录网页版邮箱 → 设置 → POP3/SMTP/IMAP → 开启服务并生成「授权码」，把授权码填在上面（不是邮箱登录密码）。收件邮箱可填多个。'));
         } catch (e) {
           secMail.innerHTML = '';
           secMail.appendChild(el('div', 'modal-hint', '邮件备份配置加载失败：' + e.message + '（需先部署最新 scf-deploy.zip）'));
         }
       })();
+      }
     }
   }
 
@@ -4334,26 +4348,157 @@
     renderIoPage(); // 异步路径：此时外层调用帧早已结束，安全
   }
 
-  // 整本导出（原格式 + 居中排版 + 列宽自适应）：云端 exceljs 生成（结构仍与上传完全相同），前端只负责下载
+  // 整本导出不再依赖单个云函数生成并以 base64 返回整份大文件。
+  // 从现有授权分页接口取得全表，Worker 分批压缩，浏览器保持响应。
+  let ioExportJob = null;
+  function cancelIoExport() {
+    const job = ioExportJob;
+    if (!job) return;
+    ioExportJob = null;
+    job.controller.abort();
+    job.worker?.terminate();
+    job.reject?.(new Error('导出已取消'));
+  }
+  function ioExportSignature(book) {
+    return JSON.stringify((book?.sheets || []).map(s => [s.id, s.name, s.version || 0, s.rowCount || 0, !!s.selfView, s.columns || []]));
+  }
+  function ioExportPageValid(data, sheet, from, size, total) {
+    return data && Number.isInteger(data.total) && data.total >= 0 && data.from === from &&
+      data.version === (sheet.version || 0) && JSON.stringify(data.columns) === JSON.stringify(sheet.columns) &&
+      (total === null || data.total === total) && Array.isArray(data.rows) &&
+      data.rows.length === Math.max(0, Math.min(size, data.total - from)) && data.rows.every(r => r && Array.isArray(r.v));
+  }
   async function exportIoBook(book) {
+    if (ioExportJob) return;
     openModal('导出出入库（原格式）');
     const body = $('#modal-body');
-    const status = el('div', 'modal-hint', '云端生成文件中…（大工作簿约需十几秒）');
-    body.appendChild(status);
+    const status = el('div', 'modal-hint', '正在确认可导出的分表…');
+    status.setAttribute('role', 'status');
+    const progress = el('progress');
+    progress.style.cssText = 'width:100%;height:12px;margin:12px 0;';
+    progress.max = 1; progress.value = 0;
+    const actions = el('div', 'modal-actions');
+    const cancel = actionButton('取消导出', 'close');
+    cancel.onclick = closeModal;
+    actions.appendChild(cancel);
+    body.append(status, progress, actions);
+    const job = ioExportJob = { controller: new AbortController(), account: me, worker: null, reject: null };
+    const current = () => ioExportJob === job && job.account === me && !!me && !job.controller.signal.aborted;
+    const check = () => { if (!current()) throw new Error('导出已取消'); };
+    const request = async (method, path, data) => {
+      check();
+      const controller = new AbortController();
+      const abort = () => controller.abort();
+      job.controller.signal.addEventListener('abort', abort, {once:true});
+      let timedOut = false;
+      const timeout = setTimeout(() => { timedOut = true; abort(); }, 45000);
+      try {
+        const response = await requestApi(method, path, data, controller.signal);
+        check();
+        return response;
+      } catch (e) { check(); if (timedOut) throw new Error('读取数据超时'); throw e; }
+      finally { clearTimeout(timeout); job.controller.signal.removeEventListener('abort', abort); }
+    };
+    const getBook = async () => {
+      const data = await request('GET', '/api/io');
+      const fresh = data.books?.find(b => b.id === book.id);
+      if (!fresh || !fresh.sheets?.length) throw new Error('没有可导出的分表');
+      return fresh;
+    };
+    const send = msg => new Promise((resolve, reject) => {
+      try { check(); } catch (e) { reject(e); return; }
+      if (job.workerError) { reject(job.workerError); return; }
+      const done = () => { clearTimeout(timeout); job.reject = null; };
+      const fail = e => { done(); reject(e); };
+      const timeout = setTimeout(() => fail(new Error('Excel 生成超时')), 60000);
+      job.reject = fail;
+      job.worker.onmessage = ({data}) => {
+        done();
+        if (data.ok) resolve(data.blob); else reject(new Error(data.error || 'Excel 生成失败'));
+      };
+      try { job.worker.postMessage(msg); } catch (e) { fail(e); }
+    });
     try {
-      const r = await api('POST', '/api/io-export', { bookId: book.id });
-      const bin = atob(r.dataBase64);
-      const bytes = new Uint8Array(bin.length);
-      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-      const blob = new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+      const snapshot = await getBook();
+      const signature = ioExportSignature(snapshot);
+      // 先读取 10000 行，根据实际响应大小调整至最多 20000 行；超限失败后缩小分页。
+      job.worker = new Worker(new URL('io-export-worker.js?v=20261219-fix63', document.baseURI));
+      const workerFailed = message => {
+        job.workerError = new Error(message);
+        job.reject?.(job.workerError);
+      };
+      job.worker.onerror = () => workerFailed('Excel 导出组件加载或运行失败');
+      job.worker.onmessageerror = () => workerFailed('Excel 导出组件接收数据失败');
+      const count = snapshot.sheets.length;
+      progress.max = count;
+      for (let si = 0; si < count; si++) {
+        const sheet = snapshot.sheets[si];
+        let size = 10000, ceiling = 20000, total = null;
+        const read = async from => {
+          for (let attempt = 0; ; attempt++) {
+            check();
+            try {
+              const r = await request('POST', '/api/io-rows', { sheetId: sheet.id, from, to: from + size });
+              // 若接口返回了明确的版本或权限变化，停止而非拼接不同版本的数据。
+              if (r.version !== undefined && r.version !== (sheet.version || 0)) throw new Error('分表内容有更新，请重新导出');
+              if (r.total !== undefined && total !== null && r.total !== total) throw new Error('分表行数有变化，请重新导出');
+              if (!ioExportPageValid(r, sheet, from, size, total)) throw new Error('分表分页数据不完整');
+              // 在整页均匀取样，按约 3MB 目标估计下一页行数；避免每页都复制、序列化全部数据。
+              if (r.rows.length) {
+                const sample = [], step = Math.max(1, Math.ceil(r.rows.length / 128));
+                for (let i = 0; i < r.rows.length; i += step) sample.push(r.rows[i]);
+                const average = new TextEncoder().encode(JSON.stringify(sample)).length / sample.length;
+                size = Math.min(ceiling, Math.max(100, Math.floor(3 * 1024 * 1024 / Math.max(1, average))));
+              }
+              return r;
+            } catch (e) {
+              check();
+              if (/更新|有变化|权限|登录|账号|不存在|403|401|404/.test(e.message) || attempt >= 5) throw e;
+              ceiling = size = Math.max(100, Math.floor(size / 2));
+              status.textContent = '第 ' + (si + 1) + '/' + count + ' 个分表：' + sheet.name + '，正在重试读取…';
+              await new Promise(resolve => setTimeout(resolve, 200 * (attempt + 1)));
+            }
+          }
+        };
+        status.textContent = '第 ' + (si + 1) + '/' + count + ' 个分表：' + sheet.name + '，读取数据中…';
+        let page = await read(0);
+        total = page.total;
+        await send({type:'start', name:sheet.name, columns:sheet.columns, sample:page.rows.map(r => r.v)});
+        let from = 0;
+        while (from < total) {
+          check();
+          const rows = page.rows.map(r => r.v);
+          const next = from + rows.length;
+          status.textContent = '第 ' + (si + 1) + '/' + count + ' 个分表：' + sheet.name + ' · ' + fmt(next) + ' / ' + fmt(total) + ' 行';
+          // Worker 写入本批数据时预取下一批：至多两批驻留内存。
+          const [, upcoming] = await Promise.all([send({type:'rows', rows}), next < total ? read(next) : Promise.resolve(null)]);
+          from = next;
+          progress.value = si + from / total;
+          page = upcoming;
+        }
+        await send({type:'end'});
+        progress.value = si + 1;
+      }
+      status.textContent = '检查分表版本与权限，完成 Excel 文件…';
+      if (ioExportSignature(await getBook()) !== signature) throw new Error('分表内容或权限发生变化，请重新导出');
+      const blob = await send({type:'finish'});
+      check();
+      if (!blob || !blob.size) throw new Error('生成的 Excel 文件为空');
+      const stamp = new Date(Date.now() + 28800000).toISOString().slice(0,16).replace(/[-:]/g,'').replace('T','-');
+      const safe = String(snapshot.serial).replace(/[\\/:*?"<>|]/g,'_').slice(0,80);
       const a = el('a');
       a.href = URL.createObjectURL(blob);
-      a.download = r.filename || ('出入库_' + book.serial + '.xlsx');
+      a.download = '出入库_' + safe + '_' + stamp + '.xlsx';
       document.body.appendChild(a);
       a.click();
-      setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 60000);
       closeModal();
-    } catch (e) { status.textContent = '导出失败：' + e.message; }
+    } catch (e) {
+      if (current()) { status.textContent = '导出失败：' + e.message; cancel.textContent = '关闭'; }
+    } finally {
+      if (ioExportJob === job) cancelIoExport();
+    }
   }
 
   // 上传弹窗：浏览器解析工作簿 → 每个分表按 3MB 分片上传（begin → chunk×N → commit）
@@ -5293,6 +5438,75 @@
   let payData = null;
   let payBatch = false; // 款项统计批量修改模式：在页面里直接批量改（同库存表批量修改），不用弹窗
   let payEditRows = null; // 批量修改中的整行副本
+  let payExportJob = null;
+
+  // 与服务器邮件备份使用同样的明细、按经手人汇总；仅使用授权接口返回的已保存记录。
+  function paymentExportSheets(rows) {
+    const records = (rows || []).slice().sort((a,b) => String(a.by || '').localeCompare(String(b.by || ''),'zh') || String(a.date || '').localeCompare(String(b.date || '')));
+    const groups = new Map();
+    let total = 0;
+    const details = records.map(r => {
+      const by = String(r.by ?? ''), raw = String(r.amount ?? '');
+      const clean = raw.replace(/[,，￥¥\s]/g,'');
+      const n = clean ? Number(clean) : NaN;
+      const amount = Number.isFinite(n) ? n : raw;
+      const units = Number.isFinite(n) ? Math.round(n * 10000) : 0;
+      const group = groups.get(by) || { count:0, units:0 };
+      group.count++; group.units += units; groups.set(by,group); total += units;
+      return [by,String(r.date ?? ''),String(r.company ?? ''),amount,String(r.note ?? '')];
+    });
+    return [
+      {name:'款项统计',columns:['经手人','日期','公司','金额','备注'],moneyColumns:[3],rows:details},
+      {name:'按经手人汇总',columns:['经手人','记录数','合计金额'],moneyColumns:[2],rows:[...Array.from(groups,([name,g])=>[name,g.count,g.units/10000]),['总计',records.length,total/10000]]},
+    ];
+  }
+  function cancelPayExport() {
+    const job = payExportJob;
+    if (!job) return;
+    payExportJob = null;
+    job.worker?.terminate();
+    job.reject?.(new Error('导出已取消'));
+  }
+  async function exportPaymentsExcel(button) {
+    if (payExportJob) return;
+    const job = payExportJob = { account:me,worker:null,reject:null };
+    const current = () => payExportJob === job && me === job.account && !!me;
+    button.disabled = true; button.lastChild.nodeValue = '导出中…';
+    const send = msg => new Promise((resolve,reject) => {
+      if (!current()) { reject(new Error('导出已取消')); return; }
+      if(job.workerError){reject(job.workerError);return;}
+      const done=()=>{clearTimeout(timer);job.reject=null;};
+      const fail=e=>{done();reject(e);};
+      const timer=setTimeout(()=>fail(new Error('Excel 生成超时')),30000);
+      job.reject=fail;
+      job.worker.onmessage=({data})=>{done();if(data.ok)resolve(data.blob);else reject(new Error(data.error || 'Excel 生成失败'));};
+      try{job.worker.postMessage(msg);}catch(e){fail(e);}
+    });
+    try {
+      const fresh=await api('GET','/api/payments');
+      if(!current())return;
+      if(!Array.isArray(fresh.rows))throw new Error('款项数据加载失败');
+      job.worker=new Worker(new URL('io-export-worker.js?v=20261219-fix63',document.baseURI));
+      job.worker.onerror=()=>{job.workerError=new Error('Excel 导出组件运行失败');job.reject?.(job.workerError);};
+      job.worker.onmessageerror=job.worker.onerror;
+      for(const sheet of paymentExportSheets(fresh.rows)){
+        await send({type:'start',name:sheet.name,columns:sheet.columns,moneyColumns:sheet.moneyColumns,sample:sheet.rows});
+        await send({type:'rows',rows:sheet.rows});
+        await send({type:'end'});
+      }
+      const blob=await send({type:'finish'});
+      if(!current())return;
+      const a=el('a');
+      a.href=URL.createObjectURL(blob);
+      a.download='款项统计_'+new Date(Date.now()+28800000).toISOString().slice(0,10)+'.xlsx';
+      document.body.appendChild(a);a.click();a.remove();
+      setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+    } catch(e){if(current())alert('导出失败：'+e.message);}
+    finally {
+      if(payExportJob===job)cancelPayExport();
+      button.disabled=false;button.lastChild.nodeValue='导出 Excel';
+    }
+  }
 
   async function loadPayments() {
     const box = $('#pay-content');
@@ -5399,6 +5613,9 @@
       bEdit.onclick = () => { payBatch = true; payEditRows = (d.rows || []).map((r) => ({ ...r })); renderPayPage(); };
       bar.prepend(bEdit);
     }
+    const bExport=actionButton('导出 Excel','download');
+    bExport.onclick=()=>exportPaymentsExcel(bExport);
+    bar.insertBefore(bExport,total);
     const rows = [...(d.rows || [])].sort((a, b) => (a.by === b.by
       ? (a.date === b.date ? 0 : (a.date > b.date ? 1 : -1))
       : String(a.by).localeCompare(String(b.by), 'zh'))); // 先按人名，人名内部按日期正序
@@ -6694,6 +6911,7 @@
 
   // ---------- 弹窗 ----------
   function openModal(title, wide) {
+    cancelIoExport();
     $('#modal-title').textContent = title;
     $('#modal-body').innerHTML = '';
     $('#modal-box').classList.toggle('modal-wide', !!wide); // 账号管理等宽弹窗
@@ -6701,6 +6919,7 @@
   }
 
   function closeModal() {
+    cancelIoExport();
     $('#modal-mask').classList.add('hidden');
     $('#modal-body').innerHTML = '';
     $('#modal-box').classList.remove('modal-wide');
