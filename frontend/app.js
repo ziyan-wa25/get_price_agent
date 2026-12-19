@@ -4004,16 +4004,32 @@
 
   function ioCellStr(v) {
     if (v == null) return '';
-    if (v instanceof Date) {
-      const p = (n) => String(n).padStart(2, '0');
-      // 只要年月日：Excel 单元格即使是日期时间类型，入库也统一存为 YYYY-MM-DD（不带时分秒）
-      return v.getFullYear() + '-' + p(v.getMonth() + 1) + '-' + p(v.getDate());
-    }
     if (typeof v === 'number') {
       if (!Number.isFinite(v)) return '';
       return String(Math.round(v * 1000000) / 1000000); // 规整浮点尾差（26.00000000001 → 26）
     }
     return String(v).trim();
+  }
+
+  // Excel 日期序列号表示日历日期，不经过 JS Date 或本地时区。
+  // SheetJS 0.18.5 的 cellDates 转换在中国时区可能把午夜变成前一天。
+  function ioNormalizeExcelDates(XL, ws, date1904) {
+    const formats = new Map();
+    const p = n => String(n).padStart(2, '0');
+    const opts = { date1904 };
+    for (const addr in ws) {
+      if (addr[0] === '!') continue;
+      const cell = ws[addr];
+      if (!cell || cell.t !== 'n' || !Number.isFinite(cell.v) || !cell.z) continue;
+      if (!formats.has(cell.z)) formats.set(cell.z, XL.SSF.is_date(cell.z));
+      if (!formats.get(cell.z)) continue;
+      // 仅保存年月日，忽略小数部分代表的时间；兼容 1900/1904 日期系统。
+      const d = XL.SSF.parse_date_code(Math.floor(cell.v), opts);
+      if (!d) continue;
+      cell.t = 's';
+      cell.v = String(d.y).padStart(4, '0') + '-' + p(d.m) + '-' + p(d.d);
+      delete cell.w;
+    }
   }
 
   // 入/出库记录的数量后固定为一个备注字段，其余工作表保留原来的列结构。
@@ -4373,7 +4389,8 @@
       try {
         status.textContent = '解析工作簿…（大文件需要几秒）';
         const ab = await f.arrayBuffer();
-        const wb = XL.read(new Uint8Array(ab), { type: 'array', cellDates: true });
+        const wb = XL.read(new Uint8Array(ab), { type: 'array', cellDates: false, cellNF: true });
+        const date1904 = !!(wb.Workbook && wb.Workbook.WBProps && wb.Workbook.WBProps.date1904);
         const names = (wb.SheetNames || []).filter(Boolean);
         if (!names.length) throw new Error('Excel 中没有工作表');
         if (names.length > 60) throw new Error('工作表过多（最多 60 个分表）');
@@ -4381,6 +4398,7 @@
         names.forEach((name) => {
           const ws = wb.Sheets[name];
           if (!ws) return;
+          ioNormalizeExcelDates(XL, ws, date1904);
           let grid = XL.utils.sheet_to_json(ws, { header: 1, defval: '', raw: true });
           // 合并单元格展开：合并区域内每一格都填上左上角（首格）的值。
           // 否则「外地」这类跨列合并表头只有第一格有值、其余格为空 → 尾部空表头列被丢弃 → 地址列数据丢失。
