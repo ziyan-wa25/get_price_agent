@@ -277,7 +277,9 @@
     }
     // 模拟登录按需求与正常页面完全一致：不显示任何横幅/提示；桌面端用左下角「退出模拟」返回 admin
     $('#btn-exit-imp').classList.toggle('hidden', !impToken);
-    resetUserData(); // 清掉上一任用户留在内存里的页面数据（价格/库存/应收/历史），防止越权残留
+    resetUserData();
+    if(me.role==='admin'){restoreManual('/api/io-item','出入库');restoreManual('/api/payment-mail','款项统计');}
+    // 清掉上一任用户留在内存里的页面数据（价格/库存/应收/历史），防止越权残留
     newChat();
     loadHistory(); // 历史报价体积大，按需求不参与并行预取（避免压力过大），仅在登录时正常加载
     applyCachedPrefs(); // 先按本地缓存摆好侧栏顺序/开关（无闪动），云端确认紧随其后
@@ -324,6 +326,8 @@
 
   // 切换账号时必须清空的按用户缓存 + 回到报价页
   function resetUserData() {
+    for(const job of manualJobs.values())clearTimeout(job.timer);
+    manualJobs.clear();renderManualJobs();
     cancelIoExport();
     cancelPayExport();
     cancelIoUpload();
@@ -2823,6 +2827,61 @@
     applyPrefs();
   }
 
+  const manualJobs=new Map();
+  function renderManualJobs(){
+    const banner=$('#backup-banner');
+    banner.replaceChildren();
+    for(const [key,job] of manualJobs){
+      const line=el('div','backup-line',job.label+' · '+job.message);
+      if(job.done){
+        const dismiss=el('button','','知道了');
+        dismiss.onclick=()=>{manualJobs.delete(key);renderManualJobs();};
+        line.appendChild(dismiss);
+      }
+      banner.appendChild(line);
+    }
+    for(const button of document.querySelectorAll('[data-backup-key]')){
+      const job=manualJobs.get(button.dataset.backupKey);
+      button.disabled=!!job&&!job.done;
+    }
+    for(const node of document.querySelectorAll('[data-backup-status]')){
+      const job=manualJobs.get(node.dataset.backupStatus);
+      if(job)node.textContent=job.message;
+    }
+  }
+  function finishManual(key,job,message){
+    if(job.account!==me||manualJobs.get(key)!==job)return;
+    job.message=message;job.done=true;renderManualJobs();
+  }
+  function followManual(key,label,task,account){
+    if(account!==me)return;
+    const job={label,account};manualJobs.set(key,job);
+    const update=async t=>{
+      if(me!==account||manualJobs.get(key)!==job)return;
+      if(!t||t.id!==task.id)return finishManual(key,job,'任务已变更，请重新查看设置');
+      if(t.status==='sent')return finishManual(key,job,'备份邮件已交给邮件服务器');
+      if(t.status==='failed')return finishManual(key,job,'备份失败 · '+t.reason);
+      job.message=t.status==='running'?'后台备份中，可关闭设置':t.attempts?'等待重试':'任务已登记，可关闭设置';
+      renderManualJobs();
+      job.timer=setTimeout(async()=>{
+        if(me!==account||manualJobs.get(key)!==job)return;
+        try{await update((await api('POST',key,{action:'mail-status'})).task);}
+        catch{if(me===account&&manualJobs.get(key)===job){update(t);job.message='正在重新查询备份状态';renderManualJobs();}}
+      },6000);
+    };
+    update(task);
+  }
+  async function restoreManual(key,label){
+    const account=me;
+    try{
+      const {task}=await api('POST',key,{action:'mail-status'});
+      if(me!==account||!task||manualJobs.has(key))return;
+      if(['queued','running'].includes(task.status))followManual(key,label,task,account);
+      else for(const node of document.querySelectorAll('[data-backup-status]')){
+        if(node.dataset.backupStatus===key)node.textContent='上次手动备份 · '+new Date(task.updated||task.created).toLocaleString('zh-CN')+' · '+(task.status==='sent'?'发送成功':task.reason);
+      }
+    }catch{}
+  }
   async function openSettingsModal() {
     openModal('设置');
     const body = $('#modal-body');
@@ -3154,23 +3213,43 @@
             bTest.disabled = false;
           });
           const bNow = mkMailBtn('📤 立即备份' + mail.label, false, async () => {
-            bNow.disabled = true;
-            statusNow.textContent = '生成并发送中…（大工作簿约需十几秒）';
+            const account=me, key=mail.endpoint;
+            if(manualJobs.has(key)&&!manualJobs.get(key).done)return;
+            const job={label:mail.label,message:'正在提交',account};
+            manualJobs.set(key,job);renderManualJobs();
             try {
-              await api('POST', mail.endpoint, collectCfg());
-              if(fPass.value){fPass.value='';fPass.placeholder='已保存（留空=不修改）';}
-              const r = await api('POST', mail.endpoint, { action: 'mail-send' });
-              statusNow.textContent = '✅ ' + (r.message || '已发送');
-            } catch (e) { statusNow.textContent = '❌ ' + e.message; }
-            bNow.disabled = false;
+              const saved=await api('POST',key,collectCfg());
+              if(account!==me)return;
+              fPass.value='';
+              if(!saved.manualQueue){
+                job.message='正在发送，可关闭设置，请保持网页打开';renderManualJobs();
+                await api('POST',key,{action:'mail-send'});
+                finishManual(key,job,'发送成功');return;
+              }
+              const r=await api('POST',key,{action:'mail-queue'});
+              if(!r.task)throw Error('请先部署新版后端');
+              followManual(key,mail.label,r.task,account);
+            }catch(e){
+              if(account!==me)return;
+              if(e.network){
+                try{const r=await api('POST',key,{action:'mail-status'});
+                  if(r.task && ['queued','running'].includes(r.task.status)){followManual(key,mail.label,r.task,account);return;}
+                }catch{}
+              }
+              finishManual(key,job,'未确认提交，请检查后端版本或连接。'+e.message);
+            }
           });
+          bNow.dataset.backupKey=mail.endpoint;
           const btnRow = el('div', 'modal-actions io-mail-actions');
           btnRow.appendChild(bSave);
           btnRow.appendChild(bTest);
           btnRow.appendChild(bNow);
           secMail.appendChild(btnRow);
           const statusNow = el('div', 'modal-hint', '');
+          statusNow.dataset.backupStatus=mail.endpoint;
           secMail.appendChild(statusNow);
+          renderManualJobs();
+          if(!manualJobs.has(mail.endpoint))restoreManual(mail.endpoint,mail.label);
           secMail.appendChild(el('div', 'modal-hint', '最近一次自动备份：' + (r.lastSentDate || '暂无记录')));
           secMail.appendChild(el('div', 'modal-hint', '发送时间按北京时间计算；首次失败后每隔约一分钟重试，最多三次。云函数休眠会延迟发送，需配置定时唤醒。163/126 邮箱：登录网页版邮箱 → 设置 → POP3/SMTP/IMAP → 开启服务并生成「授权码」，把授权码填在上面（不是邮箱登录密码）。收件邮箱可填多个。'));
         } catch (e) {
@@ -3184,6 +3263,7 @@
 
   function showPage(p) {
     curPage = p;
+    for(const b of document.querySelectorAll('.mnav-btn')) b.classList.toggle('current',b.dataset.page===p);
     const titles = { chat:'智能报价', price:'配件价格表', history:'历史报价' };
     $('#work-title').textContent = titles[p] || document.getElementById('btn-' + p)?.textContent.trim() || '工作台';
     $('#work-date').textContent = new Date().toLocaleDateString('zh-CN', {year:'numeric',month:'long',day:'numeric',weekday:'long'});
@@ -4440,7 +4520,7 @@
       const snapshot = await getBook();
       const signature = ioExportSignature(snapshot);
       // 先读取 10000 行，根据实际响应大小调整至最多 20000 行；超限失败后缩小分页。
-      job.worker = new Worker(new URL('io-export-worker.js?v=20261219-fix64', document.baseURI));
+      job.worker = new Worker(new URL('io-export-worker.js?v=20261219-fix66', document.baseURI));
       const workerFailed = message => {
         job.workerError = new Error(message);
         job.reject?.(job.workerError);
@@ -5640,7 +5720,7 @@
       const fresh=await api('GET','/api/payments');
       if(!current())return;
       if(!Array.isArray(fresh.rows))throw new Error('款项数据加载失败');
-      job.worker=new Worker(new URL('io-export-worker.js?v=20261219-fix64',document.baseURI));
+      job.worker=new Worker(new URL('io-export-worker.js?v=20261219-fix66',document.baseURI));
       job.worker.onerror=()=>{job.workerError=new Error('Excel 导出组件运行失败');job.reject?.(job.workerError);};
       job.worker.onmessageerror=job.worker.onerror;
       for(const sheet of paymentExportSheets(fresh.rows)){
@@ -7354,59 +7434,34 @@
     const mnav = $('#mobile-nav');
     const mmask = $('#mobile-mask');
     if (!mnav || !mmask) return;
-    const closeDrawer = () => document.body.classList.remove('m-drawer-open');
+    const drawer=$('#mnav-drawer');
+    const closeDrawer=()=>{document.body.classList.remove('m-drawer-open');drawer.setAttribute('aria-expanded','false');};
+    for(const b of mnav.querySelectorAll('button')){
+      const icon=document.querySelector('#'+(b.dataset.target||'btn-apps')+' svg')?.cloneNode(true)||$('#btn-history svg').cloneNode(true);
+      if(b.dataset.page==='chat')icon.querySelector('path').setAttribute('d','M4 3h16v14H9l-5 4z M8 8h8 M8 12h5');
+      b.prepend(icon);
+    }
     mnav.addEventListener('click', (e) => {
       const b = e.target.closest('.mnav-btn');
       if (!b) return;
       if (b.id === 'mnav-drawer') {
-        document.body.classList.toggle('m-drawer-open');
+        drawer.setAttribute('aria-expanded',String(document.body.classList.toggle('m-drawer-open')));
         return;
       }
+      if(b.dataset.page==='chat'){showPage('chat');closeDrawer();return;}
       const t = document.getElementById(b.dataset.target);
       if (t) { t.click(); closeDrawer(); }
     });
     mmask.addEventListener('click', closeDrawer);
 
-    // 抽屉手势：抽屉打开时，在屏幕任意区域向左滑动即退出（上下滑动仍正常滚动）
-    const sidebar = document.querySelector('.sidebar');
-    let sx = 0, sy = 0, sdx = 0, dragging = false, horiz = null;
-    const gestStart = (e) => {
-      if (!document.body.classList.contains('m-drawer-open')) return;
-      sx = e.touches[0].clientX; sy = e.touches[0].clientY;
-      sdx = 0; horiz = null; dragging = true;
-      sidebar.style.transition = 'none';
-    };
-    const gestMove = (e) => {
-      if (!dragging) return;
-      const dx = e.touches[0].clientX - sx;
-      const dy = e.touches[0].clientY - sy;
-      if (horiz === null && (Math.abs(dx) > 8 || Math.abs(dy) > 8)) horiz = Math.abs(dx) > Math.abs(dy);
-      if (horiz !== true) return; // 纵向手势让位给列表滚动
-      if (dx < 0) {
-        if (e.cancelable) e.preventDefault(); // 阻止浏览器把这个手势当滚动/后退处理
-        sdx = dx;
-        sidebar.style.transform = 'translateX(' + dx + 'px)';
-      }
-    };
-    const gestEnd = () => {
-      if (!dragging) return;
-      dragging = false;
-      sidebar.style.transition = '';
-      sidebar.style.transform = '';
-      if (sdx < -45) closeDrawer();
-      sdx = 0;
-    };
-    // 全区域：直接挂在 document 上，抽屉/遮罩/内容区任意位置左滑都生效
-    document.addEventListener('touchstart', gestStart, { passive: true });
-    document.addEventListener('touchmove', gestMove, { passive: false });
-    document.addEventListener('touchend', gestEnd);
-    document.addEventListener('touchcancel', gestEnd);
-
+    $('.sidebar').addEventListener('click',e=>{if(e.target.closest('button'))closeDrawer();});
+    document.addEventListener('keydown',e=>{if(e.key==='Escape')closeDrawer();});
+    window.addEventListener('resize',()=>{if(window.innerWidth>768)closeDrawer();});
     // 报价输入框：手机端去掉桌面快捷键提示字样
     const DESK_PH = '输入需求，Enter 发送 / Shift+Enter 换行\n';
     const applyMobilePh = () => {
       const i = $('#input');
-      if (i) i.placeholder = (window.matchMedia && window.matchMedia('(max-width: 768px)').matches) ? '' : DESK_PH;
+      if (i) i.placeholder = (window.matchMedia && window.matchMedia('(max-width: 768px)').matches) ? '输入报价需求…' : DESK_PH;
     };
     applyMobilePh();
     if (window.matchMedia) {

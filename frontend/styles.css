@@ -895,184 +895,6 @@ tr.recv-row-overdue td.col-date-t { color: #d93025; font-weight: 700; }
 /* ================= 手机自适应（≤768px）：底部导航 + 侧栏抽屉（桌面端完全不受影响） ================= */
 .mobile-nav, .mobile-mask { display: none; }
 
-@media (max-width: 768px) {
-  /* 侧栏 → 滑出抽屉（历史/进项/收藏夹/账号管理/退出 全在里面，零功能丢失） */
-  .sidebar {
-    position: fixed; top: 0; bottom: 0; left: 0; z-index: 90;
-    width: min(78vw, 300px);
-    transform: translateX(-102%); transition: transform .22s ease;
-    box-shadow: 0 0 24px rgba(0,0,0,.35);
-  }
-  body.m-drawer-open .sidebar { transform: none; }
-  .mobile-mask { display: block; position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 80; background: rgba(0,0,0,.42); opacity: 0; pointer-events: none; transition: opacity .2s; }
-  body.m-drawer-open .mobile-mask { opacity: 1; pointer-events: auto; }
-
-  /* 底部导航 */
-  .mobile-nav {
-    display: flex; position: fixed; left: 0; right: 0; bottom: 0; z-index: 85;
-    height: calc(58px + env(safe-area-inset-bottom));
-    padding-bottom: env(safe-area-inset-bottom);
-    background: #fff; border-top: 1px solid #e5e8f0;
-  }
-  .mnav-btn {
-    flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
-    border: none; background: none; font-size: 19px; line-height: 1; color: #555; padding: 0;
-  }
-  .mnav-btn span { font-size: 11px; }
-  .mnav-btn:active { color: #4d6bfe; }
-
-  /* 主区给底部导航让位 */
-  .chat-main { padding-bottom: calc(58px + env(safe-area-inset-bottom)); }
-  .messages { padding: 12px 0 8px; }
-  .msg { margin: 0 10px 18px; }
-
-  /* 数据页：搜索框弹性 + 表格横向滑动 + 左右占满屏幕（卡片尽量贴边，把宽度留给内容） */
-  .price-page { padding: 8px 4px 12px; }
-  .price-search { flex: 1 1 160px; width: auto; font-size: 16px; }
-  .price-content { overflow-x: auto; -webkit-overflow-scrolling: touch; }
-  .price-content table { min-width: 620px; }
-
-  /* 管理操作（导入/导出/批量修改等）不在手机端显示 */
-  .desk-only { display: none !important; }
-
-  /* 库存表 → 卡片式（仅库存页；一行一个货品，字段分行；宽度必须一屏放下，不允许左右滑动） */
-  #stock-content { overflow-x: hidden; }
-  #stock-content .stock-table { min-width: 100%; }
-  #stock-content .stock-table thead { display: none; }
-  #stock-content .stock-table, #stock-content .stock-table tbody { display: block; }
-  #stock-content .stock-table tr {
-    display: block; background: #fff;
-    border: 1px solid #e5e7eb; border-radius: 12px;
-    padding: 8px 10px; margin-bottom: 8px;
-  }
-  #stock-content .stock-table td {
-    display: flex; justify-content: space-between; align-items: baseline; gap: 10px;
-    border-bottom: 1px dashed #f0f1f3; padding: 4px 0; text-align: left; width: auto;
-    min-width: 0; white-space: normal; /* 覆盖 td.num 的 nowrap：数值必须能收缩进一屏 */
-  }
-  #stock-content .stock-table td .cell-v {
-    margin-left: auto; text-align: right; font-weight: 600; font-size: 14px;
-    overflow-wrap: anywhere;
-  }
-  #stock-content .stock-table td:last-child { border-bottom: none; }
-  #stock-content .stock-table td::before {
-    content: attr(data-label); color: #8a8a8a; font-size: 12px;
-    flex-shrink: 0; padding-top: 1px;
-  }
-  #stock-content .stock-table td.col-name-t {
-    display: block; font-weight: 600; font-size: 15px; color: #1f2328;
-    border-bottom: 1px solid #eef0f2; padding-bottom: 7px; margin-bottom: 2px;
-  }
-  #stock-content .stock-table td.col-name-t::before { display: none; } /* 名字行不重复标签 */
-  #stock-content .stock-table td.col-name-t .cell-v { display: inline; margin: 0; }
-  /* 库存量：数字紧贴标签右侧显示，加粗醒目 */
-  #stock-content .stock-table td.col-qty { justify-content: flex-start; gap: 8px; }
-  #stock-content .stock-table td.col-qty .cell-v { margin-left: 0; font-weight: 700; font-size: 16px; color: #1f2328; }
-  #stock-content .stock-table td.col-qty::before { padding-top: 3px; }
-
-  /* 应收明细 → 卡片式：交易数量/交易单价/应收增加 一行，其余各一行，经手人加粗紧贴 */
-  #recv-page .stock-import-time { display: none; } /* 手机端省空间：不显示最近一次导入时间 */
-  #stock-page .stock-import-time { display: none; } /* 库存表手机端同样隐藏：最近一次导入/最后一次修改售价 */
-  #recv-content { overflow-x: hidden; }
-  #recv-page .recv-table { min-width: 100%; }
-  #recv-page .recv-table thead { display: none; }
-  #recv-page .recv-table, #recv-page .recv-table tbody { display: block; }
-  #recv-page .recv-table tr {
-    display: flex; flex-wrap: wrap; background: #fff;
-    border: 1px solid #e5e7eb; border-radius: 12px;
-    padding: 8px 10px; margin-bottom: 8px;
-  }
-  #recv-page .recv-table td {
-    display: flex; align-items: baseline; gap: 10px;
-    width: 100%; min-width: 0;
-    border-bottom: 1px dashed #f0f1f3; padding: 4px 0;
-    white-space: normal; text-align: left;
-  }
-  #recv-page .recv-table td::before {
-    content: attr(data-label); color: #8a8a8a; font-size: 12px; flex-shrink: 0; padding-top: 1px;
-  }
-  #recv-page .recv-table td .cell-v {
-    flex: 1; text-align: center; font-weight: 600; font-size: 14px; overflow-wrap: anywhere;
-  }
-  #recv-page .recv-table td.col-check { display: none; } /* 手机端无导出，勾选框隐藏 */
-  /* 交易数量/交易单价/应收增加 同一行；数字紧跟在本列标签右侧（往左收），与下一列字样保持距离 */
-  #recv-page .recv-table td.col-qty-r,
-  #recv-page .recv-table td.col-price-r,
-  #recv-page .recv-table td.col-amount-r { width: 33.33%; }
-  #recv-page .recv-table td.col-qty-r .cell-v,
-  #recv-page .recv-table td.col-price-r .cell-v,
-  #recv-page .recv-table td.col-amount-r .cell-v { margin-left: 8px; text-align: left; }
-  /* 经手人：库存量式加粗紧贴 */
-  #recv-page .recv-table td.col-handler { justify-content: flex-start; gap: 8px; border-bottom: none; }
-  #recv-page .recv-table td.col-handler .cell-v { margin-left: 0; font-weight: 700; font-size: 16px; color: #1f2328; }
-  #recv-page .recv-table td.col-handler::before { padding-top: 3px; }
-  /* 逾期行在卡片下仍淡红可辨 */
-  #recv-page .recv-table tr.recv-row-overdue { background: #fdf3f2; border-color: #f3c8c4; }
-  #recv-page .recv-table tr.recv-row-overdue td { color: #b3423a; }
-  /* 桌面固定列宽在卡片下失效 */
-  #recv-page .recv-table .col-date, #recv-page .recv-table .col-client, #recv-page .recv-table .col-item,
-  #recv-page .recv-table .col-num, #recv-page .recv-table .col-op { width: auto; }
-  #stock-content .stock-table tr.stock-row-zero td { color: #c0392b; } /* 0 库存卡片仍标红 */
-
-  /* 应用收藏夹 → 卡片式（名称标题行 + 类型/目标两行） */
-  #apps-content { overflow-x: hidden; }
-  #apps-content .stock-table { min-width: 100%; }
-  #apps-content .stock-table thead { display: none; }
-  #apps-content .stock-table, #apps-content .stock-table tbody { display: block; }
-  #apps-content .stock-table tr {
-    display: block; background: #fff;
-    border: 1px solid #e5e7eb; border-radius: 12px;
-    padding: 8px 10px; margin-bottom: 8px;
-  }
-  #apps-content .stock-table td {
-    display: flex; justify-content: space-between; align-items: baseline; gap: 10px;
-    border-bottom: 1px dashed #f0f1f3; padding: 4px 0; text-align: left; width: auto;
-    min-width: 0; white-space: normal;
-  }
-  #apps-content .stock-table td:last-child { border-bottom: none; }
-  #apps-content .stock-table td::before {
-    content: attr(data-label); color: #8a8a8a; font-size: 12px; flex-shrink: 0; padding-top: 1px;
-  }
-  #apps-content .stock-table td.col-apps-name-t {
-    display: block; font-weight: 600; font-size: 15px;
-    border-bottom: 1px solid #eef0f2; padding-bottom: 7px; margin-bottom: 2px;
-  }
-  #apps-content .stock-table td.col-apps-name-t::before { display: none; }
-  #apps-content .stock-table td.col-apps-target { overflow-wrap: anywhere; }
-
-  /* 外派预约 → 卡片式（日期+申请人标题行 + 各字段行） */
-  #dispatch-content { overflow-x: hidden; }
-  #dispatch-content .stock-table { min-width: 100%; }
-  #dispatch-content .stock-table thead { display: none; }
-  #dispatch-content .stock-table, #dispatch-content .stock-table tbody { display: block; }
-  #dispatch-content .stock-table tr {
-    display: block; background: #fff;
-    border: 1px solid #e5e7eb; border-radius: 12px;
-    padding: 8px 10px; margin-bottom: 8px;
-  }
-  #dispatch-content .stock-table td {
-    display: flex; justify-content: space-between; align-items: baseline; gap: 10px;
-    border-bottom: 1px dashed #f0f1f3; padding: 4px 0; text-align: left; width: auto;
-    min-width: 0; white-space: normal;
-  }
-  #dispatch-content .stock-table td:last-child { border-bottom: none; }
-  #dispatch-content .stock-table td::before {
-    content: attr(data-label); color: #8a8a8a; font-size: 12px; flex-shrink: 0; padding-top: 1px;
-  }
-  #dispatch-content .stock-table td.col-dp-date-t {
-    display: block; font-weight: 600; font-size: 15px;
-    border-bottom: 1px solid #eef0f2; padding-bottom: 7px; margin-bottom: 2px;
-  }
-  #dispatch-content .stock-table td.col-dp-date-t::before { display: none; }
-  #dispatch-content .stock-table td.col-dp-addr-t, #dispatch-content .stock-table td.col-dp-note-t { overflow-wrap: anywhere; }
-  #dispatch-content .stock-table td.col-dp-op { justify-content: flex-start; gap: 6px; }
-
-  /* 触控与输入规格（16px 防 iOS 聚焦缩放） */
-  .input-bar textarea { font-size: 16px; min-height: 42px; }
-  .modal-box { width: min(96vw, 560px); max-height: 88vh; }
-  .modal-box.modal-wide { width: 96vw; }
-}
-
 .todo-composer { align-items: center; }
 .todo-owner { box-sizing: border-box; max-width: 30%; padding: 8px 10px; font: inherit; font-weight: 600; color: #20252d; line-height: 1.4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 select.todo-owner { border: 1px solid #dce3ef; background: #f7f9fe; border-radius: 8px; cursor: pointer; }
@@ -1200,24 +1022,6 @@ button:focus-visible, [tabindex]:focus-visible, select:focus-visible { outline:2
  .work-head { min-height:44px; }
  .quote-start { margin-top:7vh; }
 }
-@media(max-width:768px) {
- .work-head { min-height:43px; padding:0 12px; }
- .work-head h1 { font-size:16px; }
- #work-date { font-size:11px; }
- .price-page { padding:8px; }
- #io-content, #perf-content { --panel-inset:8px; }
- /* 仅桌面可见的操作隐藏后，不保留空白工具栏。 */
- .price-content > :is(.stock-toolbar,.price-toolbar):has(> .desk-only):not(:has(> :not(.desk-only,.hidden))) { display:none; }
- #todo-info { gap:6px; }
- #todo-info .todo-filter { font-size:12.5px; padding:8px 3px; }
- #todo-content .todo-composer { padding:7px; gap:4px; }
- #todo-content .todo-owner { padding:6px 4px; font-size:13px; }
- #todo-content .todo-add-btn { padding:7px 9px; }
- .history-list { padding:0 5px; }
- .history-item .hi-title { white-space:normal; overflow-wrap:anywhere; }
- #history-page .price-search { max-width:100%; }
-}
-
 /* 业务操作按钮 */
 body button.ui-action, body .stock-toolbar button:not(.active,.price-tab), body .form-row button:not(.active), body button.btn-edit:not(.app-chip), body button.qc-btn, body button.io-mail-btn, body button.u-del, body .io-pager button {
   display:inline-flex; align-items:center; justify-content:center; gap:6px;
@@ -1275,4 +1079,62 @@ body button.ui-action:disabled { opacity:.55; cursor:not-allowed; }
   :is(#app-view, #modal-box) :is(.todo-row, .history-item, .user-row, .order-row, .imp-row, .total-pick-row):hover {
     background-color:#f1f7ff;
   }
+}
+
+.mobile-close {display:none}
+.backup-line {display:flex;align-items:center;justify-content:space-between;gap:8px;background:#e7f2ff;color:#154e92;padding:9px 14px;font-size:13px;overflow-wrap:anywhere}
+.backup-line button {flex:none;background:white;border:1px solid #cadaef;color:inherit;padding:6px 12px;border-radius:9px;cursor:pointer}
+@media(max-width:768px){
+  #app-view {height:100vh;height:100dvh;--dock:calc(64px + env(safe-area-inset-bottom));background:#f3f6fb}
+  .chat-main {padding-bottom:var(--dock);min-height:0;background:inherit}
+  .work-head {padding:env(safe-area-inset-top) 14px 0;min-height:52px;gap:9px}
+  .work-head:before {content:'';width:28px;height:28px;background:url(icon-192.png) center/cover;border-radius:9px}
+  .work-head h1 {font-size:17px;margin-right:auto}
+  #work-date {font-size:11px;color:#667994}
+  .mobile-nav {display:flex;position:fixed;inset:auto 0 0;z-index:35;height:var(--dock);padding:5px 5px calc(5px + env(safe-area-inset-bottom));background:white;border-top:1px solid #dce5f1;box-shadow:0 -5px 20px #13385d08}
+  .mnav-btn {flex:1;display:grid;justify-items:center;align-content:center;gap:2px;font-family:inherit;font-size:12px;color:#647791;border:none;background:none}
+  .mnav-btn svg {width:48px;height:30px;padding:4px 13px;border-radius:15px}
+  .mnav-btn.current,.mnav-btn:active {color:#1555bb;font-weight:700}
+  .mnav-btn.current svg,.mnav-btn:active svg {background:#e5efff}
+  body:has(#btn-todo.hidden) [data-target=btn-todo],body:has(#btn-io.hidden) [data-target=btn-io],body:has(#btn-stock.hidden) [data-target=btn-stock]{display:none}
+  #app-view .sidebar {display:none}
+  .m-drawer-open .mobile-mask {display:block;position:fixed;inset:0;background:#10244066;z-index:39}
+  .m-drawer-open #app-view .sidebar {position:fixed;inset:auto 0 0;z-index:40;width:100%;max-height:88vh;max-height:88dvh;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;padding:14px 16px calc(16px + env(safe-area-inset-bottom));border-radius:24px 24px 0 0;background:white;color:#183452;overscroll-behavior:contain;overflow:auto}
+  .sidebar :is(.side-title,.side-duo,.side-footer){grid-column:1/-1;margin:0;border:0;padding:0;color:#183452}
+  .sidebar .side-title {display:flex;align-items:center;font-size:17px;min-height:44px}
+  .mobile-close {display:block;margin-left:auto;color:#53667e;font-size:24px;width:42px;height:42px;border:none;background:transparent}
+  #app-view .sidebar button.side-btn {background:#f2f6fb;color:#243e5b;border:0;border-radius:12px;box-shadow:none;font-size:14px;min-height:46px;margin:0;padding:8px 10px;gap:8px}
+  #app-view .sidebar button.active {background:#e4efff;color:#154fac}
+  #app-view .sidebar svg {color:#3169b7}
+  .sidebar .side-footer {display:grid;grid-template-columns:1fr 1fr;gap:6px}
+  .sidebar .whoami {grid-column:1/-1;color:#264461;padding:10px 0}
+  .sidebar .whoami .badge {color:#1859b4;background:#eaf2ff}
+  #app-view .price-page {padding:9px;min-width:0;overflow:hidden}
+  .price-page>.price-toolbar {gap:6px;margin-bottom:8px;min-height:0;max-height:22dvh;overflow:auto;flex:none}
+  .price-page .price-search {flex:1 1 150px;min-width:0;max-width:100%;border-radius:12px}
+  .price-content {min-height:0;min-width:0;border-radius:14px;overscroll-behavior:contain}
+  .price-content :is(.stock-toolbar,.price-toolbar),.price-tabs,#todo-info {display:flex;flex-wrap:nowrap;overflow-x:auto;max-width:100%;gap:6px;scrollbar-width:thin;left:0;flex-shrink:0}
+  :is(.stock-toolbar,.price-tabs,#todo-info)>* {flex-shrink:0;white-space:nowrap}
+  .price-page button,.modal-box button {min-height:40px;touch-action:manipulation}
+  #app-view input:not([type=checkbox],[type=radio]),#app-view textarea,.modal-box :is(input,textarea,select),.io-table [contenteditable=true]{font-size:16px}
+  .price-content :is(.stock-table,.io-table,.recv-table){min-width:690px}
+  .price-content .stock-table td,.price-content .io-table td {padding:10px 9px;height:43px}
+  #io-content,#perf-content {--panel-inset:8px}
+  #io-content .io-table-wrap {max-height:58dvh;overscroll-behavior:contain}
+  #io-content .io-search {min-width:155px;width:48vw}
+  #todo-content .todo-composer {padding:8px;gap:5px;flex-wrap:wrap}
+  #todo-content .todo-composer textarea {min-width:50%;flex:1}
+  .history-list {padding:0 6px}
+  .history-item .hi-title {white-space:normal;overflow-wrap:anywhere}
+  .messages {padding:14px 12px}
+  .messages .bubble {max-width:100%;overflow-wrap:anywhere;overflow-x:auto}
+  .input-bar {padding:10px;gap:8px}
+  #input {min-width:0;min-height:44px}
+  .modal-mask {align-items:flex-end}
+  .modal-mask .modal-box {width:100%;max-width:100%;max-height:92vh;max-height:92dvh;border-radius:21px 21px 0 0;padding-bottom:env(safe-area-inset-bottom)}
+  .modal-body {padding:14px;overscroll-behavior:contain;overflow:auto}
+  .io-mail-row {flex-wrap:wrap;margin:12px 0}
+  .io-mail-row .io-mail-label {width:100%;flex-basis:100%}
+  .io-mail-row .edit-input {width:100%;min-height:42px}
+  .io-mail-actions button {flex:1 0 auto}
 }
