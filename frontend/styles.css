@@ -1107,8 +1107,6 @@ button:focus-visible, [tabindex]:focus-visible, select:focus-visible { outline:2
 .side-title img { border-radius:9px; }
 .side-duo { padding-bottom:15px; margin-bottom:12px; border-bottom:1px solid #ffffff1c; }
 .side-duo .new-chat-btn { border:1px solid #ffffff35; background:#ffffff09; font-size:13px; color:#fff; border-radius:7px; min-height:38px; }
-.side-duo #new-chat { background:#306fe6; border-color:#4484ff; }
-.side-duo #new-chat:hover { background:#4380ef; }
 .side-duo #new-chat:before { content:'＋'; margin-right:3px; font-size:15px; }
 .side-duo .price-entry:is(:hover,.active) { background:#294b74; border-color:#83afff; }
 .sidebar > .side-btn { display:flex; align-items:center; gap:13px; min-height:clamp(35px,4.75vh,45px); margin:1px 0; padding:7px 13px; color:#ccdaeb; border-radius:7px; font-size:14px; transition:background .15s,color .15s; }
@@ -1225,10 +1223,11 @@ body button.ui-action svg {
   width:15px; height:15px; flex:none; fill:none; stroke:currentColor;
   stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; pointer-events:none;
 }
-body button.ui-action:is(.ui-report,.io-back) { color:#2356ad; background:#edf4ff; border-color:#d5e4fb; }
+.side-duo #new-chat, body button.ui-action:is(.ui-report,.io-back) { color:#2356ad; background:#edf4ff; border-color:#d5e4fb; }
+.side-duo #new-chat:enabled:hover, body button.ui-action.ui-report:enabled:hover,
 body button.ui-action:not(.primary,.danger,.todo-add-btn,.ok):enabled:hover { color:#194ea8; background:#e7f0ff; border-color:#a6c3f5; }
-body button:is(.primary,.todo-add-btn,.btn-edit.ok):is(.ui-action,.btn-edit,.qc-btn,.io-mail-btn,.stock-toolbar button,.form-row button) { background:var(--brand); border-color:var(--brand); color:#fff; }
-body button:is(.primary,.todo-add-btn,.btn-edit.ok):is(.ui-action,.btn-edit,.qc-btn,.io-mail-btn,.stock-toolbar button,.form-row button):enabled:hover { background:#194caa; border-color:#194caa; }
+body button:not(.ui-report):is(.primary,.todo-add-btn,.btn-edit.ok):is(.ui-action,.btn-edit,.qc-btn,.io-mail-btn,.stock-toolbar button,.form-row button) { background:var(--brand); border-color:var(--brand); color:#fff; }
+body button:not(.ui-report):is(.primary,.todo-add-btn,.btn-edit.ok):is(.ui-action,.btn-edit,.qc-btn,.io-mail-btn,.stock-toolbar button,.form-row button):enabled:hover { background:#194caa; border-color:#194caa; }
 body button.ui-action:focus-visible { outline:2px solid #729ef0; outline-offset:2px; }
 body button.ui-action:enabled:active { box-shadow:inset 0 1px 3px #0e32632b; }
 

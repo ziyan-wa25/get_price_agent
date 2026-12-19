@@ -1279,6 +1279,7 @@
 
   function actionButton(label, kind, tone = '') {
     const button = el('button', ('ui-action ' + tone).trim(), label);
+    if (kind === 'add') button.classList.add('ui-report');
     const ns = 'http://www.w3.org/2000/svg';
     const icon = document.createElementNS(ns, 'svg');
     icon.setAttribute('viewBox', '0 0 24 24');
@@ -2725,7 +2726,7 @@
     }
     body.appendChild(el('div', 'modal-hint', '说明：本机程序路径仅桌面版可启动；协议链接（weixin:// 等）桌面与网页均可使用。'));
     const foot = el('div', 'form-row');
-    const bOk = el('button', 'primary', '添加');
+    const bOk = actionButton('添加', 'add');
     const bCancel = el('button', '', '取消');
     bCancel.onclick = closeModal;
     foot.appendChild(bOk);
@@ -5942,7 +5943,7 @@
     body.appendChild(mkField('或复制', selCopy));
 
     const row = el('div', 'form-row');
-    const ok = el('button', 'btn-edit ok', '创建');
+    const ok = actionButton('创建', 'add', 'btn-edit ok');
     const cancel = el('button', 'btn-edit', '取消');
     row.appendChild(ok);
     row.appendChild(document.createTextNode(' '));
