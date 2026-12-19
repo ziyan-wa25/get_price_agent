@@ -3150,6 +3150,12 @@
       (b.sheets || []).forEach((s) => { if (s.id === sheetId) cur = s; });
     });
     if (!cur) { ioWin = { sheetId: '', rows: [] }; renderIoPage(); return; }
+    if (ioWin.context && ioWin.version !== cur.version) {
+      ioWin = { sheetId: '', rows: [] };
+      renderIoPage();
+      ioToast('原表发生变化，搜索结果已刷新');
+      return;
+    }
     if (ioWin.filtered && (ioWin.day !== beijingDay() || ioWin.version !== cur.version)) {
       renderIoPage();
       return;
@@ -3897,7 +3903,7 @@
     }, 300);
   }
   function cacheIoWindow() {
-    if (ioWin.filtered || !ioWin.sheetId || !ioWin.rows.length) return;
+    if (ioWin.context || ioWin.editRange || ioWin.filtered || !ioWin.sheetId || !ioWin.rows.length) return;
     ioRowCache[ioWin.sheetId] = { from: ioWin.from, total: ioWin.total, rows: ioWin.rows, savedAt: Date.now() };
     saveIoCache();
   }
@@ -4020,6 +4026,7 @@
     }
     if (ioWin.sheetId !== sheet.id) return;
     bar.appendChild(el('span', 'stock-hint', (ioQuery ? '全部日期' : '今日') + ' · ' + ioWin.total + ' 条'));
+    if (ioQuery && ioWin.total) bar.appendChild(el('span', 'stock-hint', '点击记录查看原表位置'));
     if (ioWin.total <= ioWin.size) return;
     const pager = el('nav', 'io-pager');
     pager.setAttribute('aria-label', '出入库记录分页');
@@ -4030,10 +4037,89 @@
       btn.onclick = () => run(page);
       return btn;
     };
-    pager.append(button('上一页', ioWin.page - 1),
-      el('span', '', '第 ' + (ioWin.page + 1) + ' 页，共 ' + pages + ' 页'),
-      button('下一页', ioWin.page + 1));
+    // 服务端从末尾计数，页面按时间正序编号。
+    pager.append(button('上一页', ioWin.page + 1),
+      el('span', '', '第 ' + (pages - ioWin.page) + ' 页，共 ' + pages + ' 页'),
+      button('下一页', ioWin.page - 1));
     return pager;
+  }
+
+  const IO_BATCH = 200;
+  async function readIoRange(sheet, from, to) {
+    const data = await api('POST', '/api/io-rows', { sheetId: sheet.id, from, to });
+    if (data.total !== Number(sheet.rowCount) || data.rows.length !== to - from) {
+      throw new Error('分表内容发生变化，请刷新后重试');
+    }
+    return data.rows;
+  }
+
+  async function locateIoRow(sheet, idx, wrap) {
+    const origin = ioWin;
+    if (origin.locating || ioEdit || ioSaving) return;
+    clearTimeout(ioTimer);
+    origin.locating = true;
+    const from = Math.max(0, Math.min(idx - 100, sheet.rowCount - IO_BATCH));
+    const to = Math.min(sheet.rowCount, from + IO_BATCH);
+    try {
+      const rows = await readIoRange(sheet, from, to);
+      if (origin !== ioWin || ioEdit || ioSaving || !wrap.isConnected) return;
+      origin.restore = { top: wrap.scrollTop, left: wrap.scrollLeft, idx };
+      ioWin = { sheetId: sheet.id, rows, from, total: sheet.rowCount, version: origin.version,
+        context: { origin, idx, left: wrap.scrollLeft } };
+      renderIoPage();
+    } catch (e) {
+      if (origin === ioWin) ioToast(e.message);
+    } finally { origin.locating = false; }
+  }
+
+  // 预取只保存在当前窗口，插入行时保留原有单元格及未保存的编辑内容。
+  function bindIoRanges(sheet, wrap, tbody, makeRow, cnt, editing) {
+    const win = ioWin;
+    const pending = new Map();
+    const busy = new Set();
+    function prepare(up) {
+      const edge = up ? win.from : win.from + win.rows.length;
+      const from = up ? Math.max(0, edge - IO_BATCH) : edge;
+      const to = up ? edge : Math.min(win.total, edge + IO_BATCH);
+      if (to <= from || pending.has(up)) return;
+      const request = readIoRange(sheet, from, to).then(rows => ({ rows, from }), error => ({ error }));
+      pending.set(up, request);
+    }
+    async function extend(up) {
+      if (busy.has(up)) return;
+      prepare(up);
+      const request = pending.get(up);
+      if (!request) return;
+      busy.add(up);
+      const { rows, from, error } = await request;
+      pending.delete(up);
+      busy.delete(up);
+      if (win !== ioWin || !wrap.isConnected || ioSaving || (editing && !ioEdit)) return;
+      if (error) { ioToast(error.message); return; }
+      const frag = document.createDocumentFragment();
+      rows.forEach((row, i) => frag.appendChild(makeRow(row, from + i)));
+      if (up) {
+        const anchor = tbody.firstElementChild;
+        const before = anchor.getBoundingClientRect().top;
+        win.rows = rows.concat(win.rows);
+        win.from = from;
+        tbody.prepend(frag);
+        wrap.scrollTop += anchor.getBoundingClientRect().top - before;
+      } else {
+        win.rows.push(...rows);
+        tbody.appendChild(frag);
+      }
+      cnt.textContent = '共 ' + win.total + ' 行，当前显示第 ' + (win.from + 1) + ' 至 ' + (win.from + win.rows.length) + ' 行';
+      prepare(up);
+    }
+    wrap.style.overflowAnchor = 'none';
+    prepare(true);
+    if (!editing) prepare(false);
+    return () => {
+      const threshold = Math.max(400, wrap.clientHeight);
+      if (wrap.scrollTop < threshold) extend(true);
+      if (!editing && wrap.scrollHeight - wrap.scrollTop - wrap.clientHeight < threshold) extend(false);
+    };
   }
 
   async function loadIo() {
@@ -4061,6 +4147,8 @@
     api('GET', '/api/io').then((d) => {
       if (ioEdit || ioSaving) return;
       ioData = d;
+      const fresh = d.books.flatMap(b => b.sheets).find(s => s.id === ioSheetId);
+      if (fresh && ioWin.context && fresh.version === ioWin.version) return;
       // 元数据刷新后行窗口仍有效（行文件按 sheetId 寻址），只重绘外壳
       renderIoPage();
     }).catch(() => {});
@@ -4297,6 +4385,10 @@
 
     // 工具栏（同业绩报表 月业绩/月到款 形式）：分表标签在工具栏一行内 + 序列号选择 + 上传（admin）+ 导出
     const editing = ioEdit && ioEdit.sheetId === sheet?.id;
+    if (ioWin.context && (sheet?.id !== ioWin.sheetId || sheet.version !== ioWin.version)) {
+      ioWin = { sheetId: '', rows: [] };
+    }
+    const context = ioWin.context;
     const confirmLeaveEdit = () => {
       if (ioSaving) return false;
       if (!ioEdit) return true;
@@ -4353,24 +4445,41 @@
     }
     // 右上角「开始修改」：进入编辑模式 → 直接点单元格改、表格下方空白行直接填新行 → 保存统一提交。
     // 进入前先取得分表编辑锁：同一时间只允许一个人编辑（他人进入会提示谁在编辑）；保存/取消后释放并广播数据版本。
-    if (book && sheet && sheet.canEdit) {
+    if (book && sheet && sheet.canEdit && !context) {
       if (ioSaving && ioSaving.sheetId === sheet.id) {
         bar.appendChild(el('span', 'io-saving', '💾 保存中…（' + ioSaving.pending + ' 行）'));
       } else if (!ioEdit || ioEdit.sheetId !== sheet.id) {
         const bEdit = el('button', 'io-edit-btn', '✏️ 开始修改');
         bEdit.disabled = dailySheet(sheet) && ioWin.sheetId !== sheet.id;
         bEdit.onclick = async () => {
+          if (bEdit.disabled) return;
+          bEdit.disabled = true;
+          clearTimeout(ioTimer);
+          const origin = ioWin;
+          let locked = false;
           try {
             const r = await api('POST', '/api/io-item', { action: 'lock', sheetId: sheet.id, op: 'acquire' });
-            if (sheet.id !== ioSheetId || (dailySheet(sheet) && r.version !== ioWin.version)) {
+            locked = true;
+            if (origin !== ioWin || sheet.id !== ioSheetId || r.version !== (origin.version ?? sheet.version)) {
               ioReleaseLock(sheet.id);
               refreshIo();
               return;
             }
+            const total = Number(sheet.rowCount);
+            const from = Math.max(0, total - IO_BATCH);
+            const rows = total ? await readIoRange(sheet, from, total) : [];
+            if (origin !== ioWin || sheet.id !== ioSheetId || curPage !== 'io') {
+              ioReleaseLock(sheet.id);
+              bEdit.disabled = false;
+              return;
+            }
+            ioWin = { sheetId: sheet.id, from, rows, total, editRange: true, version: r.version };
             ioEdit = { sheetId: sheet.id, dirty: new Map(), newRows: [], hasLock: true, baseVersion: (r && r.version) != null ? r.version : (sheet.version || 0) };
             startIoLockHeartbeat(sheet);
             renderIoPage();
           } catch (e) {
+            if (locked) ioReleaseLock(sheet.id);
+            bEdit.disabled = false;
             alert(e.message);
             refreshIo(); // 拿一下最新锁状态（显示谁在编辑）
           }
@@ -4423,7 +4532,16 @@
     }
     box.appendChild(subBar);
 
-    if (dailySheet(sheet)) {
+    if (context) {
+      const back = el('button', 'io-back', '← 返回搜索结果');
+      back.onclick = () => {
+        ioWin = context.origin;
+        renderIoPage();
+      };
+      subBar.prepend(back, el('span', 'stock-hint', '原表第 ' + (context.idx + 1) + ' 行 · ' + ioQuery));
+    } else if (editing && ioWin.editRange) {
+      subBar.appendChild(el('span', 'stock-hint', '编辑原表 · 向上滚动查看更早记录'));
+    } else if (dailySheet(sheet)) {
       pager = showDaily(sheet, subBar, editing);
       if (draft) {
         const field = subBar.querySelector('.io-search');
@@ -4491,17 +4609,26 @@
       td.spellcheck = false;
       td.oninput = commit;
     };
-    ioWin.rows.forEach((r, ri) => {
+    const searchResults = ioWin.filtered && ioQuery && !editing && !ioSaving;
+    const makeRow = (r, absIdx) => {
       const tr = el('tr');
-      const absIdx = ioWin.filtered ? r.idx : ioWin.from + ri;
+      if (searchResults) {
+        tr.classList.add('io-result');
+        tr.title = '点击查看原表附近记录';
+        tr.tabIndex = 0;
+        tr.onclick = () => locateIoRow(sheet, absIdx, wrap);
+        tr.onkeydown = e => { if (e.key === 'Enter') tr.click(); };
+      }
+      if (absIdx === context?.idx || absIdx === ioWin.restore?.idx) tr.classList.add('io-located');
       cols.forEach((h, ci) => {
         const td = el('td', (colCls(String(h))).trim());
         td.textContent = /日期|时间/.test(String(h || '')) ? ioTrimTime((r.v || [])[ci]) : ((r.v || [])[ci] == null ? '' : (r.v || [])[ci]);
         if (editing) editAttachCell(td, h, ci, absIdx, null);
         tr.appendChild(td);
       });
-      tbody.appendChild(tr);
-    });
+      return tr;
+    };
+    ioWin.rows.forEach((r, ri) => tbody.appendChild(makeRow(r, ioWin.filtered ? r.idx : ioWin.from + ri)));
     // 编辑模式：底部空白行（初始 5 行；往下滚到底自动再补 10 行，可无限加；序号自动续号）
     // 编辑模式：底部空白行（初始 5 行；往下滚到底自动再补 10 行，可无限加；序号自动续号；
     // 填入 PN/SN 等内容后「日期」自动生成为当天——格式 YYYY-MM-DD，仍可点日历改；
@@ -4662,10 +4789,22 @@
       footer.append(cnt, pager);
       box.appendChild(footer);
     } else box.appendChild(cnt);
-    wrap.scrollTop = ioWin.filtered && ioQuery && !editing ? 0 : wrap.scrollHeight; // 进入/保存/取消后视口都保持在最下端（最新位置），编辑模式不再跳到表格顶部
-
-    // 编辑模式：滚到底自动补 10 行空白（可无限添加）；阅读模式：上翻加载更早的行
+    const ranges = (editing && ioWin.editRange) || context
+      ? bindIoRanges(sheet, wrap, tbody, makeRow, cnt, editing) : null;
+    if (context) {
+      const target = tbody.querySelector('.io-located');
+      wrap.scrollLeft = context.left;
+      if (target) wrap.scrollTop = target.getBoundingClientRect().top - wrap.getBoundingClientRect().top - (wrap.clientHeight - target.offsetHeight) / 2;
+    } else if (ioWin.restore) {
+      wrap.scrollTop = ioWin.restore.top;
+      wrap.scrollLeft = ioWin.restore.left;
+      delete ioWin.restore;
+    } else {
+      wrap.scrollTop = wrap.scrollHeight;
+    }
     wrap.onscroll = async () => {
+      if (ranges) ranges();
+      if (context) return;
       if (editing) {
         if (wrap.scrollHeight - wrap.scrollTop - wrap.clientHeight < 80) {
           const tb = wrap.querySelector('tbody');
