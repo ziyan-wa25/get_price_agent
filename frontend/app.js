@@ -4513,13 +4513,14 @@
       bar.appendChild(bExp);
     }
     // 右上角「开始修改」：进入编辑模式 → 直接点单元格改、表格下方空白行直接填新行 → 保存统一提交。
+    let startEditButton;
     // 进入前先取得分表编辑锁：同一时间只允许一个人编辑（他人进入会提示谁在编辑）；保存/取消后释放并广播数据版本。
     if (book && sheet && sheet.canEdit && !context) {
       if (ioSaving && ioSaving.sheetId === sheet.id) {
         bar.appendChild(el('span', 'io-saving', '💾 保存中…（' + ioSaving.pending + ' 行）'));
       } else if (!ioEdit || ioEdit.sheetId !== sheet.id) {
         const bEdit = actionButton('开始修改', 'edit', 'io-edit-btn');
-        bEdit.disabled = dailySheet(sheet) && ioWin.sheetId !== sheet.id;
+        startEditButton = bEdit;
         bEdit.onclick = async () => {
           if (bEdit.disabled) return;
           bEdit.disabled = true;
@@ -4530,6 +4531,7 @@
             const r = await api('POST', '/api/io-item', { action: 'lock', sheetId: sheet.id, op: 'acquire' });
             locked = true;
             if (origin !== ioWin || sheet.id !== ioSheetId || r.version !== (origin.version ?? sheet.version)) {
+              bEdit.disabled = false;
               ioReleaseLock(sheet.id);
               refreshIo();
               return;
@@ -4625,6 +4627,8 @@
     }
     warmIoSheets(book);
     const windowReady = ioWin.sheetId === sheet.id;
+    // showDaily 命中预加载缓存时会同步更新 ioWin，且不会再次渲染。
+    if (startEditButton && dailySheet(sheet)) startEditButton.disabled = !windowReady;
 
     // 数据表：列 = 上传文件表头（与导出文件一致，无系统附加列）
     // 列宽：日期/时间列加宽到能放下完整日期，序号/SN 列收窄
