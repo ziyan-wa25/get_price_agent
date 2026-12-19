@@ -1213,21 +1213,30 @@ button:focus-visible, [tabindex]:focus-visible, select:focus-visible { outline:2
  #history-page .price-search { max-width:100%; }
 }
 
-/* 库存浏览工具栏 */
-#stock-content .stock-toolbar .stock-action {
+/* 业务操作按钮 */
+body button.ui-action, body .stock-toolbar button:not(.active,.price-tab), body .form-row button:not(.active), body button.btn-edit:not(.app-chip), body button.qc-btn, body button.io-mail-btn, body button.u-del, body .io-pager button {
   display:inline-flex; align-items:center; justify-content:center; gap:6px;
   padding:6px 13px; line-height:18px; font-size:13px; font-weight:500;
   border:1px solid #d6dfeb; border-radius:7px; color:#334863; background:#fff;
   box-shadow:0 1px 2px #162f5009; white-space:nowrap;
   transition:background-color .15s, border-color .15s, color .15s;
 }
-#stock-content .stock-action svg {
+body button.ui-action svg {
   width:15px; height:15px; flex:none; fill:none; stroke:currentColor;
   stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; pointer-events:none;
 }
-#stock-content .stock-action.stock-report { color:#2356ad; background:#edf4ff; border-color:#d5e4fb; }
-#stock-content .stock-action:not(.primary):enabled:hover { color:#194ea8; background:#e7f0ff; border-color:#a6c3f5; }
-#stock-content .stock-action.primary { background:var(--brand); border-color:var(--brand); color:#fff; }
-#stock-content .stock-action.primary:enabled:hover { background:#194caa; border-color:#194caa; }
-#stock-content .stock-action:focus-visible { outline:2px solid #729ef0; outline-offset:2px; }
-#stock-content .stock-action:enabled:active { box-shadow:inset 0 1px 3px #0e32632b; }
+body button.ui-action:is(.ui-report,.io-back) { color:#2356ad; background:#edf4ff; border-color:#d5e4fb; }
+body button.ui-action:not(.primary,.danger,.todo-add-btn,.ok):enabled:hover { color:#194ea8; background:#e7f0ff; border-color:#a6c3f5; }
+body button:is(.primary,.todo-add-btn,.btn-edit.ok):is(.ui-action,.btn-edit,.qc-btn,.io-mail-btn,.stock-toolbar button,.form-row button) { background:var(--brand); border-color:var(--brand); color:#fff; }
+body button:is(.primary,.todo-add-btn,.btn-edit.ok):is(.ui-action,.btn-edit,.qc-btn,.io-mail-btn,.stock-toolbar button,.form-row button):enabled:hover { background:#194caa; border-color:#194caa; }
+body button.ui-action:focus-visible { outline:2px solid #729ef0; outline-offset:2px; }
+body button.ui-action:enabled:active { box-shadow:inset 0 1px 3px #0e32632b; }
+
+body button:is(.btn-edit,.fav-del,.u-del,.io-pager button) { padding:4px 9px; font-size:12px; }
+body button.ui-action.fav-del.icon-only { padding:5px; }
+body button:is(.ui-action,.btn-edit,.stock-toolbar button,.form-row button).danger {
+  background:#fff; color:#b52d32; border-color:#efc8c9;
+}
+body button.danger:enabled:hover { background:#fff1f1; border-color:#e9a4a7; }
+body button:focus-visible { outline:2px solid #729ef0; outline-offset:2px; }
+body button.ui-action:disabled { opacity:.55; cursor:not-allowed; }

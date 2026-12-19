@@ -525,7 +525,7 @@
     const foot = el('div', 'qc-foot');
     const bCopyS = el('button', 'qc-btn', '复制简洁版');
     const bCopyD = el('button', 'qc-btn', '复制复杂版');
-    const bSave = el('button', 'qc-btn primary', '保存到历史');
+    const bSave = actionButton('保存到历史', 'save', 'qc-btn primary');
     bCopyS.onclick = () => copyText(c.currentSimple, bCopyS);
     bCopyD.onclick = () => copyText(c.currentDetail, bCopyD);
     bSave.onclick = () => saveCard(id, bSave);
@@ -1175,7 +1175,7 @@
       const clientName = inClient.value.trim();
       closeModal();
       btn.disabled = true;
-      btn.textContent = '保存中…';
+      btn.lastChild.nodeValue = '保存中…';
       try {
         await api('POST', '/api/history', {
           clientName,
@@ -1185,12 +1185,12 @@
           items: collectCardItems(c),
           missing: c.quote.missing || [],
         });
-        btn.textContent = '已保存 ✓';
+        btn.lastChild.nodeValue = '已保存 ✓';
         loadHistory();
       } catch (e) {
         alert('保存失败：' + e.message);
         btn.disabled = false;
-        btn.textContent = '保存到历史';
+        btn.lastChild.nodeValue = '保存到历史';
       }
     };
     setTimeout(() => { inClient.focus(); }, 0);
@@ -1258,14 +1258,37 @@
     return s; // 非数字内容原样显示
   }
 
-  function stockAction(label, path, tone = '') {
-    const button = el('button', ('stock-action ' + tone).trim(), label);
+  const actionIcons = {
+    'add': 'M12 4v16M4 12h16',
+    'edit': 'M14 6l4 4M4 20l4-1L21 6l-4-4L4 15zM13 20h8',
+    'upload': 'M12 16V3M7 8l5-5 5 5M4 14v6h16v-6',
+    'download': 'M12 3v13M7 11l5 5 5-5M4 14v6h16v-6',
+    'report': 'M4 3h16v18H4zM8 16v-4m4 4V7m4 9v-6',
+    'save': 'M4 3h12l5 5v13H3V3zM8 3v6h8V3M8 21v-7h8v7',
+    'people': 'M15 20v-2a6 5 0 0 0-12 0v2M9 4a3.5 3.5 0 1 0 .01 0M16 4a3.5 3.5 0 0 1 0 7M17 14q5 1 4 6',
+    'remove': 'M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7',
+    'find': 'M10 3a7 7 0 1 0 .01 0M15 15l6 6',
+    'folder': 'M2 5h8l2 2h10v13H2z',
+    'back': 'M20 12H4l6-6M4 12l6 6',
+    'history': 'M3 11a9 9 0 1 1 2 7M3 5v6h6M12 7v5l3 2',
+    'mail': 'M2 5h20v14H2zM2 5l10 8L22 5',
+    'close': 'M6 6l12 12M6 18L18 6',
+    'key': 'M14 12a5 5 0 1 0-2-2L3 19v2h4v-3h3z',
+    'eye': 'M2 12Q12-3 22 12Q12 27 2 12zM12 9a3 3 0 1 0 .01 0'
+  };
+
+  function actionButton(label, kind, tone = '') {
+    const button = el('button', ('ui-action ' + tone).trim(), label);
     const ns = 'http://www.w3.org/2000/svg';
     const icon = document.createElementNS(ns, 'svg');
     icon.setAttribute('viewBox', '0 0 24 24');
     icon.setAttribute('aria-hidden', 'true');
     const line = document.createElementNS(ns, 'path');
-    line.setAttribute('d', path);
+    line.setAttribute('d', actionIcons[kind]);
+    if (!label && kind === 'remove') {
+      button.classList.add('icon-only');
+      button.setAttribute('aria-label', '删除');
+    }
     icon.appendChild(line);
     button.prepend(icon);
     return button;
@@ -1291,7 +1314,7 @@
       bar.classList.add('sticky'); // 悬浮：向下滚动时保存按钮仍可点击
       const nChg = stockChangedRows().length;
       const nDel = stockDelSel.size;
-      const bSave = el('button', 'primary', '💾 保存全部修改' + (nDel ? '（改 ' + nChg + ' / 删 ' + nDel + '）' : '（' + nChg + '）'));
+      const bSave = actionButton('保存全部修改' + (nDel ? '（改 ' + nChg + ' / 删 ' + nDel + '）' : '（' + nChg + '）'), 'save', 'primary');
       bSave.id = 'stock-save-btn';
       bSave.onclick = saveStockBatchEdit;
       const bCancel = el('button', '', '取消');
@@ -1302,7 +1325,7 @@
       // 「备注（库房）」批量模式（功能权限表驱动）：只能修改库房列
       bar.classList.add('sticky');
       const n = stockChangedWh().length;
-      const bSave = el('button', 'primary', '💾 保存库房备注（' + n + '）');
+      const bSave = actionButton('保存库房备注（' + n + '）', 'save', 'primary');
       bSave.onclick = saveStockWhEdit;
       const bCancel = el('button', '', '取消');
       bCancel.onclick = exitStockBatch;
@@ -1310,34 +1333,34 @@
       bar.appendChild(bCancel);
     } else {
       if (stockData.canEdit) {
-        const bAdd = stockAction('新增配件', 'M12 4v16M4 12h16', 'primary');
+        const bAdd = actionButton('新增配件', 'add', 'primary');
         bAdd.classList.add('desk-only'); // 手机端隐藏：新增配件是桌面管理操作
         bAdd.onclick = openStockItemModal;
         bar.appendChild(bAdd);
-        const bEdit = stockAction('批量修改', 'M14 6l4 4M4 20l4-1L21 6l-4-4L4 15zM13 20h8');
+        const bEdit = actionButton('批量修改', 'edit');
         bEdit.classList.add('desk-only'); // 手机端隐藏：批量修改是桌面管理操作
         bEdit.onclick = enterStockBatchEdit;
         bar.appendChild(bEdit);
       }
       if (!stockData.canEdit && stockData.canWhEdit) {
-        const bWh = el('button', 'primary', '✏️ 修改库房备注');
+        const bWh = actionButton('修改库房备注', 'edit');
         bWh.classList.add('desk-only'); // 手机端隐藏
         bWh.onclick = enterStockWhEdit;
         bar.appendChild(bWh);
       }
       if (stockData.canImport) {
-        const bImport = stockAction('导入 Excel', 'M12 16V3M7 8l5-5 5 5M4 14v6h16v-6');
+        const bImport = actionButton('导入 Excel', 'upload');
         bImport.classList.add('desk-only'); // 手机端隐藏
         bImport.onclick = () => $('#stock-file').click();
         bar.appendChild(bImport);
       }
       if (stockData.canExport) {
-        const bExport = stockAction('导出 Excel', 'M12 3v13M7 11l5 5 5-5M4 14v6h16v-6');
+        const bExport = actionButton('导出 Excel', 'download');
         bExport.classList.add('desk-only'); // 手机端隐藏
         bExport.onclick = exportStockExcel;
         bar.appendChild(bExport);
       }
-      const bNs = stockAction('无库存产品统计', 'M4 3h16v18H4zM8 16v-4m4 4V7m4 9v-6', 'stock-report');
+      const bNs = actionButton('无库存产品统计', 'report', 'ui-report');
       bNs.title = '查看/维护无库存产品统计（修改权限由管理员在设置中指定）';
       bNs.onclick = openNoStockModal;
       bar.appendChild(bNs);
@@ -1845,13 +1868,13 @@
 
     const bar = el('div', 'stock-toolbar');
     if (recvData.canImport) {
-      const bImport = el('button', 'primary', '⇪ 导入 Excel');
+      const bImport = actionButton('导入 Excel', 'upload');
       bImport.classList.add('desk-only'); // 手机端隐藏
       bImport.onclick = () => $('#recv-file').click();
       bar.appendChild(bImport);
     }
     // 检索框焦点/光标已在函数开头捕获（清空重建前）
-    const bExport = el('button', 'primary', '⇩ 导出 Excel' + (recvSel.size ? '（已选 ' + recvSel.size + '）' : ''));
+    const bExport = actionButton('导出 Excel' + (recvSel.size ? '（已选 ' + recvSel.size + '）' : ''), 'download');
     bExport.classList.add('desk-only'); // 手机端隐藏
     bExport.onclick = exportRecvExcel;
     bar.appendChild(bExport);
@@ -1965,7 +1988,7 @@
       cb.onchange = () => {
         if (cb.checked) recvSel.add(r.id);
         else recvSel.delete(r.id);
-        bExport.textContent = '⇩ 导出 Excel' + (recvSel.size ? '（已选 ' + recvSel.size + '）' : '');
+        bExport.lastChild.nodeValue = '导出 Excel' + (recvSel.size ? '（已选 ' + recvSel.size + '）' : '');
       };
       tdSel.appendChild(cb);
       tr.appendChild(tdSel);
@@ -2175,7 +2198,7 @@
     }
     const bar = el('div', 'stock-toolbar');
     if (d.canManage) {
-      const bAdd = el('button', 'primary', '＋ 新增收藏');
+      const bAdd = actionButton('新增收藏', 'add', 'primary');
       bAdd.onclick = openFavAddModal;
       bar.appendChild(bAdd);
     }
@@ -2225,7 +2248,7 @@
       }
       if (d.canManage) {
         const tdOp = el('td', 'col-fav-op');
-        const bDel = el('button', 'fav-del', '🗑 删除');
+        const bDel = actionButton('删除', 'remove', 'fav-del danger');
         bDel.onclick = async () => {
           if (!confirm('删除收藏「' + (b.name || b.url) + '」？')) return;
           try {
@@ -2431,7 +2454,7 @@
     info.appendChild(el('span', 'stock-import-time', '🕐 最近一次导入：' + it));
     const bar = el('div', 'stock-toolbar');
     if (d.canImport) {
-      const bImport = el('button', 'primary', '⇪ 导入 Excel');
+      const bImport = actionButton('导入 Excel', 'upload');
       bImport.classList.add('desk-only'); // 手机端隐藏
       bImport.onclick = () => $('#inv-file').click();
       bar.appendChild(bImport);
@@ -2549,7 +2572,7 @@
     }
     const bar = el('div', 'stock-toolbar');
     {
-      const bAdd = el('button', 'primary', '＋ 添加应用');
+      const bAdd = actionButton('添加应用', 'add', 'primary');
       bAdd.onclick = openAppsAddModal;
       bar.appendChild(bAdd);
     }
@@ -2600,7 +2623,7 @@
       tr.appendChild(tdTarget);
       {
         const tdOp = el('td', 'col-fav-op');
-        const bDel = el('button', 'fav-del', '🗑 删除');
+        const bDel = actionButton('删除', 'remove', 'fav-del danger');
         bDel.onclick = async () => {
           if (!confirm('删除应用「' + b.name + '」？')) return;
           try {
@@ -2665,7 +2688,7 @@
     inTarget.placeholder = isTauriApp ? '如 C:\\Program Files\\Tencent\\WeChat\\WeChat.exe 或 weixin://' : '如 weixin://（网页版仅支持应用协议链接）';
     locRow.appendChild(inTarget);
     if (isTauriApp) {
-      const bPick = el('button', 'btn-edit', '📁 从文件管理器选择');
+      const bPick = actionButton('从文件管理器选择', 'folder', 'btn-edit');
       bPick.title = '打开系统文件选择器，找到程序后自动填入位置与名称';
       bPick.onclick = async () => {
         try {
@@ -2950,7 +2973,7 @@
             const row = el('div', 'io-perm-row');
             const svN = (s.selfViewers || []).length;
             row.appendChild(el('span', 'io-perm-sheet', '· ' + s.name + '（编辑 ' + (s.editors || []).length + ' / 可见 ' + (s.viewers || []).length + (svN ? ' / 只看自己 ' + svN : '') + '）'));
-            const btn = el('button', '', '👥 设置名单');
+            const btn = actionButton('设置名单', 'people');
             btn.onclick = () => openIoPermModal(s, { fromSettings: true });
             row.appendChild(btn);
             secIo.appendChild(row);
@@ -2976,7 +2999,7 @@
             grid.appendChild(item);
           });
           secNames.appendChild(grid);
-          const bNames = el('button', 'primary io-mail-btn', '💾 保存人名名单');
+          const bNames = actionButton('保存人名名单', 'save', 'primary io-mail-btn');
           bNames.onclick = async () => {
             const names = Array.from(grid.querySelectorAll('.io-name-chk')).filter((it) => it.querySelector('input').checked).map((it) => it.querySelector('span').textContent);
             try {
@@ -3065,7 +3088,7 @@
           secMail.appendChild(bodyRow);
           secMail.appendChild(el('div', 'modal-hint', '主题/正文可用占位符：{date}=年月日、{time}=时分、{count}=附件个数。主题里若漏写 {date}，保存时会自动补到末尾（备份邮件必须能看出是哪天的）。'));
           const mkMailBtn = (text, primary, onclick) => {
-            const b = el('button', (primary ? 'primary ' : '') + 'io-mail-btn', text);
+            const b = actionButton(text.slice(text.indexOf(' ') + 1), primary ? 'save' : text.startsWith('✉') ? 'mail' : 'upload', (primary ? 'primary ' : '') + 'io-mail-btn');
             b.onclick = onclick;
             return b;
           };
@@ -3261,7 +3284,7 @@
     mkTab('perf', '月业绩统计');
     mkTab('pay', '月到款考核');
     if (d.canAdmin) {
-      const bImp = el('button', 'primary', perfTab === 'perf' ? '⇪ 导入业绩' : '⇪ 导入到款');
+      const bImp = actionButton(perfTab === 'perf' ? '导入业绩' : '导入到款', 'upload');
       bImp.onclick = () => openPerfImportModal(perfTab);
       bar.appendChild(bImp);
     }
@@ -3359,7 +3382,7 @@
     const head = el('div', 'perf-block-head');
     head.appendChild(el('span', 'perf-block-title', im.year + ' 年 ' + im.month + ' 月'));
     if (canAdmin) {
-      const bDel = el('button', 'fav-del', '🗑 删除本次导入');
+      const bDel = actionButton('删除本次导入', 'remove', 'fav-del danger');
       bDel.title = '删除后所有人都不再看到这批数据';
       bDel.onclick = async () => {
         if (!confirm('删除「' + im.year + ' 年 ' + im.month + ' 月」这次导入？删除后所有人都不再看到这批数据。')) return;
@@ -3536,7 +3559,7 @@
     if (editing) {
       // 批量修改模式（同库存表）：直接改/增/删行，最后「保存全部」一次性生效
       const bar = el('div', 'stock-toolbar sticky');
-      const bSave = el('button', 'primary', '💾 保存全部');
+      const bSave = actionButton('保存全部', 'save', 'primary');
       bSave.onclick = async () => {
         bSave.disabled = true;
         try {
@@ -3598,7 +3621,7 @@
           tr.appendChild(td);
         });
         const tdDel = el('td', 'col-del-td');
-        const bDel = el('button', 'fav-del', '🗑');
+        const bDel = actionButton('', 'remove', 'fav-del danger');
         bDel.title = '删除该行（保存全部后生效）';
         bDel.onclick = () => { const i2 = rows.indexOf(r); if (i2 >= 0) rows.splice(i2, 1); persist(); renderNoStockBody(); };
         tdDel.appendChild(bDel);
@@ -3608,7 +3631,7 @@
       const trAdd = el('tr');
       const tdAdd = el('td');
       tdAdd.colSpan = 7;
-      const bAdd = el('button', 'primary', '＋ 新增一行');
+      const bAdd = actionButton('新增一行', 'add', 'primary');
       bAdd.onclick = () => { rows.push({ name: '', mp1: '', mp2: '', mp3: '', price: '' }); persist(); renderNoStockBody(); };
       tdAdd.appendChild(bAdd);
       trAdd.appendChild(tdAdd);
@@ -3620,7 +3643,7 @@
     // 查看模式（默认）：有权限的人显示「批量修改」入口；右上角搜索实时过滤（只重绘 tbody，输入焦点不丢）
     if (d.canEdit) {
       const bar = el('div', 'stock-toolbar');
-      const bEdit = el('button', 'primary', '✏️ 批量修改');
+      const bEdit = actionButton('批量修改', 'edit');
       bEdit.onclick = () => { noStockQuery = ''; noStockBatch = true; renderNoStockBody(); };
       bar.appendChild(bEdit);
       body.appendChild(bar);
@@ -3727,7 +3750,7 @@
       owner.value = d.members.includes(selected) ? selected : d.username;
       composer.appendChild(owner);
     } else if (!personal) composer.appendChild(el('strong', 'todo-owner', d.username));
-    const bAdd = el('button', 'todo-add-btn', '＋ 添加');
+    const bAdd = actionButton('添加', 'add', 'todo-add-btn');
     const add = async () => {
       const text = inp.value.trim();
       if (!text) { inp.focus(); return; }
@@ -4044,7 +4067,7 @@
       if (!e.isComposing) ioTimer = setTimeout(run, input.value ? 280 : 0);
     };
     input.onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) run(); };
-    const search = el('button', '', '查询');
+    const search = actionButton('查询', 'find');
     search.disabled = input.disabled;
     search.onclick = () => run();
     const reset = el('button', '', '仅看今天');
@@ -4478,12 +4501,12 @@
       bar.appendChild(sel);
     }
     if (d.canUpload) {
-      const bUp = el('button', 'primary', '上传序列号表');
+      const bUp = actionButton('上传序列号表', 'upload');
       bUp.onclick = () => openIoUploadModal();
       bar.appendChild(bUp);
     }
     if (book) {
-      const bExp = el('button', '', '导出整本（原格式）');
+      const bExp = actionButton('导出整本（原格式）', 'download');
       bExp.onclick = () => exportIoBook(book);
       bar.appendChild(bExp);
     }
@@ -4493,7 +4516,7 @@
       if (ioSaving && ioSaving.sheetId === sheet.id) {
         bar.appendChild(el('span', 'io-saving', '💾 保存中…（' + ioSaving.pending + ' 行）'));
       } else if (!ioEdit || ioEdit.sheetId !== sheet.id) {
-        const bEdit = el('button', 'io-edit-btn', '开始修改');
+        const bEdit = actionButton('开始修改', 'edit', 'io-edit-btn');
         bEdit.disabled = dailySheet(sheet) && ioWin.sheetId !== sheet.id;
         bEdit.onclick = async () => {
           if (bEdit.disabled) return;
@@ -4530,9 +4553,9 @@
         };
         bar.appendChild(bEdit);
       } else {
-        const bSave = el('button', 'primary io-edit-btn', '💾 保存');
+        const bSave = actionButton('保存', 'save', 'primary io-edit-btn');
         bSave.onclick = () => saveIoEdits(sheet);
-        const bCancel = el('button', '', '✖ 取消');
+        const bCancel = actionButton('取消', 'close');
         bCancel.onclick = () => { exitIoEdit(false); };
         bar.appendChild(bSave);
         bar.appendChild(bCancel);
@@ -4557,10 +4580,10 @@
     let pager;
     const subBar = el('div', 'stock-toolbar');
     if (d.isAdmin) {
-      const bPerm = el('button', '', '分表权限');
+      const bPerm = actionButton('分表权限', 'people');
       bPerm.onclick = () => openIoPermModal(sheet);
       subBar.appendChild(bPerm);
-      const bDelSheet = el('button', 'danger', '删除分表');
+      const bDelSheet = actionButton('删除分表', 'remove', 'danger');
       bDelSheet.onclick = async () => {
         if (!confirm('确定删除分表「' + sheet.name + '」吗？（不可恢复）')) return;
         try {
@@ -4577,7 +4600,7 @@
     box.appendChild(subBar);
 
     if (context) {
-      const back = el('button', 'io-back', '← 返回搜索结果');
+      const back = actionButton('返回搜索结果', 'back', 'io-back');
       back.onclick = () => {
         ioWin = context.origin;
         renderIoPage();
@@ -5102,7 +5125,7 @@
     });
     body.appendChild(grid);
     const actBar = el('div', 'modal-actions');
-    const bSave = el('button', 'primary io-mail-btn', '💾 保存');
+    const bSave = actionButton('保存', 'save', 'primary io-mail-btn');
     bSave.onclick = async () => {
       try {
         const payload = { action: 'setperm', sheetId: sheet.id, editors: [...edSel], viewers: [...vwSel] };
@@ -5116,7 +5139,7 @@
         else renderIoPage();
       } catch (e) { alert(e.message); }
     };
-    const bBack = el('button', 'io-mail-btn', fromSettings ? '← 返回设置' : '取消');
+    const bBack = fromSettings ? actionButton('返回设置', 'back', 'io-mail-btn') : el('button', 'io-mail-btn', '取消');
     bBack.onclick = () => {
       closeModal();
       if (fromSettings) { reopenSettingsIo = true; openSettingsModal(); }
@@ -5170,7 +5193,7 @@
     pinSummary(box, bar);
     if (d.canAdmin && payBatch) {
       // 批量修改模式（界面内联，同库存表批量修改）：悬浮工具条 保存/取消
-      const bSave = el('button', 'primary', '💾 保存全部');
+      const bSave = actionButton('保存全部', 'save', 'primary');
       bSave.onclick = async () => {
         bSave.disabled = true;
         try {
@@ -5216,7 +5239,7 @@
           tr.appendChild(td);
         });
         const tdDel = el('td');
-        const bDel = el('button', 'fav-del', '🗑');
+        const bDel = actionButton('', 'remove', 'fav-del danger');
         bDel.onclick = () => { payEditRows.splice(i, 1); renderPayPage(); };
         tdDel.appendChild(bDel);
         tr.appendChild(tdDel);
@@ -5225,14 +5248,14 @@
       tbl.appendChild(tbody);
       box.appendChild(tbl);
       const foot = el('div', 'form-row');
-      const bAdd = el('button', 'primary', '＋ 新增一行');
+      const bAdd = actionButton('新增一行', 'add', 'primary');
       bAdd.onclick = () => { payEditRows.push({ by: (d.users || [])[0] || '', date: '', company: '', amount: '', note: '' }); renderPayPage(); };
       foot.appendChild(bAdd);
       box.appendChild(foot);
       return;
     }
     if (d.canAdmin) {
-      const bEdit = el('button', 'primary', '✏️ 批量修改');
+      const bEdit = actionButton('批量修改', 'edit');
       bEdit.onclick = () => { payBatch = true; payEditRows = (d.rows || []).map((r) => ({ ...r })); renderPayPage(); };
       bar.prepend(bEdit);
     }
@@ -5309,19 +5332,19 @@
     info.appendChild(el('span', 'stock-import-time', '最近一次审批：' + (d.lastApprove ? fmtDT(d.lastApprove.at) + '（' + (d.lastApprove.by || 'admin') + '）' : '暂无')));
     const me = d.me || '';
     const bar = el('div', 'stock-toolbar');
-    const bAdd = el('button', 'primary', '＋ 新增申请');
+    const bAdd = actionButton('新增申请', 'add', 'primary');
     bAdd.onclick = () => openDispatchFormModal(null);
     bar.appendChild(bAdd);
     if (d.canAdmin) {
-      const bStats = el('button', 'primary', '📊 申请次数统计');
+      const bStats = actionButton('申请次数统计', 'report', 'ui-report');
       bStats.onclick = openDispatchStatsModal;
       bar.appendChild(bStats);
       const nVis = (d.visList || []).length;
-      const bVis = el('button', 'primary', '👥 客户/地址可见性：' + (nVis ? nVis + ' 人可见' : '所有人可见'));
+      const bVis = actionButton('客户/地址可见性：' + (nVis ? nVis + ' 人可见' : '所有人可见'), 'people');
       bVis.title = '统一设置所有外派申请「客户名称/详细地址」对哪些成员可见（名单外显示 *******）';
       bVis.onclick = () => openDispatchVisModal(bVis);
       bar.appendChild(bVis);
-      const bHist = el('button', 'primary', '📜 全部历史记录');
+      const bHist = actionButton('全部历史记录', 'history', 'ui-report');
       bHist.title = '查看所有外派申请（含已过期自动消失的），按日期从近到远；可删除单条';
       bHist.onclick = openDispatchHistoryModal;
       bar.appendChild(bHist);
@@ -5391,13 +5414,13 @@
       const tdOp = el('td', 'col-dp-op');
       tdOp.dataset.label = '操作';
       if (own) {
-        const bEdit = el('button', 'btn-edit', '✏ 修改');
+        const bEdit = actionButton('修改', 'edit', 'btn-edit');
         bEdit.title = '修改内容后批准状态将重置，需管理员重新批准';
         bEdit.onclick = () => openDispatchFormModal(it);
         tdOp.appendChild(bEdit);
       }
       if (own || d.canAdmin) {
-        const bDel = el('button', 'fav-del', '🗑');
+        const bDel = actionButton('', 'remove', 'fav-del danger');
         bDel.title = own ? '删除自己的申请' : '管理员删除';
         bDel.onclick = async () => {
           if (!confirm('删除「' + it.by + '」在 ' + it.date + ' 的外派申请？')) return;
@@ -5524,7 +5547,7 @@
       try {
         const r = await api('POST', '/api/dispatch-item', { action: 'vis', value: cbAll.checked ? [] : members.filter((x) => sel.has(x.username)).map((x) => x.username) });
         const n = (r.value || []).length;
-        if (visBtn) visBtn.textContent = '👥 客户/地址可见性：' + (n ? n + ' 人可见' : '所有人可见');
+        if (visBtn) visBtn.lastChild.nodeValue = '客户/地址可见性：' + (n ? n + ' 人可见' : '所有人可见');
         closeModal();
         loadDispatch();
       } catch (e) { alert(e.message); }
@@ -5569,7 +5592,7 @@
       mk('col-dp-appr-t', dpApprText(it.approved), '批准');
       const tdOp = el('td', 'col-dp-op');
       tdOp.dataset.label = '操作';
-      const bDel = el('button', 'fav-del', '🗑');
+      const bDel = actionButton('', 'remove', 'fav-del danger');
       bDel.textContent = '删除';
       bDel.title = '删除这条申请（含已过期的），删除后不可恢复';
       bDel.onclick = async () => {
@@ -5675,7 +5698,7 @@
     const inFrom = mkDate('从', monthFirst);
     const inTo = mkDate('到', todayStr);
     const zone = el('div');
-    const bGo = el('button', 'btn-query', '查询');
+    const bGo = actionButton('查询', 'find', 'btn-query');
     bGo.onclick = () => {
       if (inFrom.value && inTo.value && inFrom.value > inTo.value) { alert('起始日期不能晚于结束日期'); return; }
       renderDispatchStatsContent(zone, inFrom.value, inTo.value);
@@ -5767,22 +5790,22 @@
       const cur = (priceData || []).find((x) => x.id === priceMachineId);
       const ops = el('div', 'price-toolbar machine-ops');
 
-      const bNew = el('button', 'btn-edit ok', '＋ 新增机型');
+      const bNew = actionButton('新增机型', 'add', 'btn-edit ok');
       bNew.onclick = () => openMachineModal();
       ops.appendChild(bNew);
 
-      const bRules = el('button', 'btn-edit', '✎ 选型规则');
+      const bRules = actionButton('选型规则', 'edit', 'btn-edit');
       bRules.title = '查看/编辑该机型的报价原则（选型规则），可手动编辑或导入 md/txt 文件';
       bRules.onclick = () => openRulesModal();
       ops.appendChild(bRules);
       ops.appendChild(document.createTextNode(' '));
 
-      const bRename = el('button', 'btn-edit', '✎ 改机型名');
+      const bRename = actionButton('改机型名', 'edit', 'btn-edit');
       bRename.title = '只改显示名，内部数据不受影响';
       bRename.onclick = () => openRenameModal();
       ops.appendChild(bRename);
 
-      const bDel = el('button', 'btn-edit danger', '🗑 删除机型');
+      const bDel = actionButton('删除机型', 'remove', 'btn-edit danger');
       bDel.title = '删除该机型及其配件与改价记录（内置机型不支持）';
       bDel.onclick = () => deleteMachine();
       ops.appendChild(bDel);
@@ -5842,7 +5865,7 @@
     const file = el('input');
     file.type = 'file';
     file.accept = '.md,.markdown,.txt,.text,.doc,.docx';
-    const bFile = el('button', 'btn-edit', '📂 导入 md/txt 文件');
+    const bFile = actionButton('导入 md/txt 文件', 'folder', 'btn-edit');
     bFile.onclick = () => file.click();
     const fileHint = el('span', 'op-hint', '');
     file.onchange = () => {
@@ -6300,12 +6323,12 @@
     if (canTotal) {
       const toolbar = el('div', 'price-toolbar');
       if (!priceBatch) {
-        const addBtn = el('button', 'btn-edit ok', '+ 新增配件');
+        const addBtn = actionButton('新增配件', 'add', 'btn-edit ok');
         addBtn.classList.add('desk-only'); // 手机端隐藏：新增配件是桌面管理操作
         addBtn.onclick = () => openItemModal(null, null, true);
         toolbar.appendChild(addBtn);
         toolbar.appendChild(document.createTextNode(' '));
-        const batchBtn = el('button', 'btn-edit', '批量编辑');
+        const batchBtn = actionButton('批量编辑', 'edit', 'btn-edit');
         batchBtn.classList.add('desk-only'); // 手机端隐藏
         batchBtn.title = '直接在表格里一次改多个配件的名称和价格，也可勾选删除';
         batchBtn.onclick = () => { priceBatch = { edits: {}, deletions: new Set() }; renderPriceTable(); };
@@ -6451,7 +6474,7 @@
         toolbar.appendChild(cancelBtn);
         toolbar.appendChild(el('span', 'op-hint', ' 点每行「删除」标记（再点撤销），确认后仅从本机型移除'));
       } else {
-        const impBtn = el('button', 'btn-edit', '批量导入');
+        const impBtn = actionButton('批量导入', 'upload', 'btn-edit');
         impBtn.title = '从总表或其他机型勾选配件批量导入当前机型';
         impBtn.onclick = () => openImportModal();
         toolbar.appendChild(impBtn);
@@ -6566,7 +6589,7 @@
     const foot = el('div', 'form-row');
     const b1 = el('button', '', '复制简洁版');
     const b2 = el('button', '', '复制复杂版');
-    const bEdit = el('button', 'primary', '✏️ 编辑这份报价');
+    const bEdit = actionButton('编辑这份报价', 'edit');
     bEdit.title = '按刚生成报价时的形式打开：可改配件、价格、数量、插入删除，改完可另存为新历史';
     bEdit.onclick = () => openHistoryEditable(h);
     b1.onclick = () => copyText(h.simple, b1);
@@ -6616,7 +6639,7 @@
     const form = el('div', 'form-row');
     const inUser = el('input'); inUser.placeholder = '新账号（2-32位）';
     const inPass = el('input'); inPass.type = 'password'; inPass.placeholder = '初始密码（至少6位）';
-    const btnAdd = el('button', '', '添加账号');
+    const btnAdd = actionButton('添加账号', 'add');
     form.appendChild(inUser); form.appendChild(inPass); form.appendChild(btnAdd);
     body.appendChild(form);
     const hint = el('div', 'modal-hint', '权限管理：请在「设置 → 功能权限管理」里按功能勾选每个账号的可用权限（管理员始终全部可用）。岗位名只是历史模板标签，不再决定权限。删除规则：admin 可以删除任何人（历史报价一并删除），唯独不能删除自己。');
@@ -6642,7 +6665,7 @@
           }
           const tag = el('span', 'fav-vis-role', roleText(u.role)); // 历史模板标签（权限已改由功能权限表管理，岗位不再参与判断）
           row.appendChild(tag);
-          const rstPass = el('button', 'u-del', '🔑 重设密码');
+          const rstPass = actionButton('重设密码', 'key', 'u-del');
           rstPass.title = '为该用户设置新密码（用于忘记密码时）：对方当前密码立即失效，下次登录用新密码，登录后会被要求再次修改';
           rstPass.onclick = () => openResetPassModal(u.username);
           row.appendChild(rstPass);
@@ -6657,7 +6680,7 @@
           };
           row.appendChild(rst);
           if (!isSelf) {
-            const imp = el('button', 'u-del', '👁 模拟登录');
+            const imp = actionButton('模拟登录', 'eye', 'u-del');
             imp.title = '以该账号的身份查看系统（网页版新标签页；桌面版当前窗口打开，可用左下角「退出模拟」返回）';
             imp.onclick = async () => {
               if (!confirm('以「' + u.username + '」的身份打开查看页面？')) return;
