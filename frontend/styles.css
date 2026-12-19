@@ -1247,6 +1247,26 @@ body button.danger:enabled:hover { background:#fff1f1; border-color:#e9a4a7; }
 body button:focus-visible { outline:2px solid #729ef0; outline-offset:2px; }
 body button.ui-action:disabled { opacity:.55; cursor:not-allowed; }
 
+/* 工作簿上传弹窗：统一业务按钮、文件信息、进度与操作区。 */
+.io-upload-panel { display:flex; flex-direction:column; gap:15px; padding:3px 0 1px; }
+.io-upload-description { margin:0; line-height:1.65; color:var(--muted); font-size:13px; }
+.io-upload-file { display:flex; align-items:center; justify-content:space-between; gap:14px; padding:15px 16px; border:1px solid #dce5ef; border-radius:9px; background:#f7f9fc; min-width:0; }
+.io-upload-native { display:none; }
+.io-upload-file-info { min-width:0; display:flex; flex-direction:column; gap:5px; }
+.io-upload-filename { color:#203950; font-size:14px; font-weight:600; overflow-wrap:anywhere; }
+.io-upload-file-hint { color:var(--muted); font-size:12px; }
+.io-upload-file > button { flex:none; }
+.io-upload-status { font-size:13px; color:#42566e; line-height:1.6; white-space:pre-line; overflow-wrap:anywhere; }
+.io-upload-status[data-state="error"] { color:#a6353c; background:#fff4f4; border:1px solid #f0d4d6; border-radius:7px; padding:10px 12px; }
+.io-upload-progress { width:100%; height:8px; accent-color:var(--brand); border:0; border-radius:8px; overflow:hidden; }
+.io-upload-progress[hidden] { display:none; }
+.io-upload-progress::-webkit-progress-bar { background:#e6edf6; border-radius:8px; }
+.io-upload-progress::-webkit-progress-value { background:var(--brand); border-radius:8px; }
+.io-upload-progress::-moz-progress-bar { background:var(--brand); border-radius:8px; }
+.io-upload-actions { display:flex; justify-content:flex-end; align-items:center; gap:9px; border-top:1px solid #e7edf3; padding-top:13px; }
+.io-upload-actions > button { min-width:90px; }
+@media (max-width:520px) { .io-upload-file { flex-wrap:wrap; } .io-upload-file > button { margin-left:auto; } }
+
 /* 数据行悬停：所有单元格同步显示浅蓝叠层，保留底色、异常文字和编辑焦点。 */
 @media (any-hover: hover) and (any-pointer: fine) {
   :is(#app-view, #modal-box) :is(tbody, table) > tr:hover > td {

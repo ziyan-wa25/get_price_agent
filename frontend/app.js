@@ -81,12 +81,12 @@
       // Tauri 自定义协议在 Windows 上存在 https://api.localhost / http://api.localhost 两种形态：
       // 首选失败时自动换用另一种并记住（后续请求直接走可用形态）
       const alt = API === 'https://api.localhost' ? 'http://api.localhost' : (API === 'http://api.localhost' ? 'https://api.localhost' : '');
-      if (!alt) throw new Error('网络错误：无法连接后端服务 ｜ 尝试连接: ' + (API || '（空）— config.js 未加载'));
+      if (!alt) { const err = new Error('网络错误：无法连接后端服务 ｜ 尝试连接: ' + (API || '（空）— config.js 未加载')); err.network = true; throw err; }
       try {
         res = await fetch(alt + path, opts);
         API = alt;
       } catch (e2) {
-        throw new Error('网络错误：无法连接后端服务 ｜ 已尝试 ' + API + ' 和 ' + alt);
+        const err = new Error('网络错误：无法连接后端服务 ｜ 已尝试 ' + API + ' 和 ' + alt); err.network = true; throw err;
       }
     }
     let data = {};
@@ -94,7 +94,7 @@
     if (t !== (impToken || token)) throw new Error('登录账号发生变化');
     if (!res.ok) {
       if (res.status === 401 && me && path !== '/api/login') doLogout(true);
-      throw new Error(data.error || ('请求失败（' + res.status + '）'));
+      const err = new Error(data.error || ('请求失败（' + res.status + '）')); err.status = res.status; throw err;
     }
     return data;
   }
@@ -309,6 +309,7 @@
   function resetUserData() {
     cancelIoExport();
     cancelPayExport();
+    cancelIoUpload();
     stockData = null;
     stockBatchMode = null;
     stockEdits = {};
@@ -3900,7 +3901,7 @@
 
   // ---------- 出入库（出入库序列号 = 上传的 Excel 工作簿；每个工作表 = 一个分表；可见/可编辑按分表勾名单；行按时间正序，新行始终在最下方） ----------
   // 存储架构：/api/io 只给元数据；行数据走 /api/io-rows 按窗口懒加载（支持 28 万行级分表）；
-  // 上传 = 浏览器解析（SheetJS）→ 3MB 分片 → upload-begin/chunk/commit（避开云函数 6MB 请求上限）；
+  // 上传 = 浏览器解析（SheetJS）→ 小分片（默认512KiB）→ upload-begin/chunk/commit；
   // 导出 = 整本还原上传时的 Excel 格式（相同分表名/相同列/相同行序，无系统附加列）。
   let ioData = null;
   let ioBookId = '';
@@ -4422,7 +4423,7 @@
       const snapshot = await getBook();
       const signature = ioExportSignature(snapshot);
       // 先读取 10000 行，根据实际响应大小调整至最多 20000 行；超限失败后缩小分页。
-      job.worker = new Worker(new URL('io-export-worker.js?v=20261219-fix63', document.baseURI));
+      job.worker = new Worker(new URL('io-export-worker.js?v=20261219-fix64', document.baseURI));
       const workerFailed = message => {
         job.workerError = new Error(message);
         job.reject?.(job.workerError);
@@ -4501,28 +4502,140 @@
     }
   }
 
-  // 上传弹窗：浏览器解析工作簿 → 每个分表按 3MB 分片上传（begin → chunk×N → commit）
+  // 上传弹窗：浏览器解析工作簿 → 小分片、断点重试 → 逐分表提交。
+  let ioUploadJob = null;
+  function cancelIoUpload() {
+    if (!ioUploadJob) return;
+    const job=ioUploadJob; ioUploadJob=null; job.controller.abort();
+  }
+  function ioUploadRetryable(e) {
+    return !!(e?.network || e?.timeout || [408,413,429,500,502,503,504].includes(e?.status));
+  }
+  function ioUploadAck(ok,message) {
+    if (!ok) { const e=new Error(message); e.network=true; throw e; }
+  }
+  async function ioUploadRetry(task, report, check, attempts=3) {
+    for(let i=0;;i++) {
+      check();
+      try{return await task();}
+      catch(e){
+        check();
+        if(!ioUploadRetryable(e)||i+1>=attempts||e.status===413)throw e;
+        report('网络请求未确认，正在重试（'+(i+2)+'/'+attempts+'）…');
+        await new Promise(resolve=>setTimeout(resolve,400*2**i));
+      }
+    }
+  }
+  function ioUploadChunkSize(length) {
+    const size=Math.max(512*1024,Math.ceil(length/300));
+    if(size>3*1024*1024)throw new Error('单个分表过大，超过当前服务器分片上限');
+    return size;
+  }
+  async function ioUploadSheet(entry, sheet, serial, request, report, check) {
+    const minSize=Math.max(128*1024,Math.ceil(entry.bytes.length/300));
+    const queryCommit=async()=>{
+      try {
+        const r=await request('upload-status',{uploadId:entry.uploadId});
+        if(r.ok&&r.state==='committed'&&r.result?.ok)return r.result;
+        if(r.ok&&r.state==='pending')return null;
+      } catch(e){check();}
+      // 旧后端不提供提交状态查询。结果未知时，不能盲目再次覆盖分表。
+      throw new Error('服务器未返回提交确认，请刷新出入库并核对该分表是否更新；新版后端支持确认后继续。');
+    };
+    if(entry.uncertain){
+      report('正在核对上次提交结果…');
+      const done=await queryCommit(); if(done)return done;
+      entry.uncertain=false;
+    }
+    for(;;){
+      check();
+      const chunks=Math.max(1,Math.ceil(entry.bytes.length/entry.size));
+      if(!entry.uploadId){
+        report('正在创建上传任务…');
+        const begin=await ioUploadRetry(async()=>{
+          const r=await request('upload-begin',{serial,name:sheet.name,columns:sheet.columns,rowCount:sheet.rows.length,totalChunks:chunks});
+          ioUploadAck(r.ok&&typeof r.uploadId==='string'&&r.uploadId,'后端未确认上传任务'); return r;
+        },report,check,2);
+        entry.uploadId=begin.uploadId;entry.idx=0;
+      }
+      try {
+        while(entry.idx<chunks){
+          check();
+          const idx=entry.idx;
+          report('正在上传第 '+(idx+1)+' / '+chunks+' 片…',idx/chunks);
+          const dataBase64=u8ToB64(entry.bytes.subarray(idx*entry.size,Math.min(entry.bytes.length,(idx+1)*entry.size)));
+          await ioUploadRetry(async()=>{
+            const r=await request('upload-chunk',{uploadId:entry.uploadId,idx,dataBase64});
+            ioUploadAck(r.ok&&r.idx===idx,'服务器未确认当前分片');
+          },report,check);
+          entry.idx++;
+        }
+      }catch(e){
+        check();
+        const smaller=Math.max(minSize,Math.floor(entry.size/2));
+        if(ioUploadRetryable(e)&&smaller<entry.size&&(entry.restarts||0)<2){
+          entry.restarts=(entry.restarts||0)+1;entry.size=smaller;entry.uploadId='';entry.idx=0;
+          report('当前分片未能通过，正在使用更小分片重新上传本分表…',0);
+          continue;
+        }
+        throw e;
+      }
+      report('全部分片上传完毕，服务器正在拼装并保存…',1);
+      try {
+        const done=await request('upload-commit',{uploadId:entry.uploadId},180000);
+        ioUploadAck(done.ok&&done.rows===sheet.rows.length,'服务器未确认完整分表提交');
+        return done;
+      }catch(e){
+        check();
+        if(!ioUploadRetryable(e))throw e;
+        entry.uncertain=true;
+        report('提交响应中断，正在尝试确认服务器结果…',1);
+        const done=await queryCommit();
+        if(done)return done;
+        throw new Error('服务器尚未确认保存，点击继续上传可核对并恢复同一任务。');
+      }
+    }
+  }
   // 序列号自动取文件名（去扩展名）：同名文件再次上传 = 更新对应分表（保留权限名单），无需手填
   function openIoUploadModal() {
     openModal('上传出入库工作簿');
     const body = $('#modal-body');
-    body.appendChild(el('div', 'modal-hint', '工作簿里的每个工作表会成为一个分表（如：入库记录 / 出库记录 / 地址信息 / 物流单号 / 维修记录 / PN统计表）。序列号自动取文件名；同名文件再次上传 = 更新对应分表并保留权限名单，没上传到的分表不受影响。支持 .xlsx / .xls，大文件自动分片上传。'));
-    const rowIn = el('div', 'modal-actions');
-    const fileInp = el('input');
+    const panel=el('div','io-upload-panel');
+    body.appendChild(panel);
+    panel.appendChild(el('p', 'io-upload-description', '每个 Excel 工作表对应一个分表，文件名作为序列号。同名文件更新对应分表并保留权限，未上传的分表保持原样。'));
+    const rowIn = el('div', 'io-upload-file');
+    const fileInp = el('input','io-upload-native');
     fileInp.type = 'file';
     fileInp.accept = '.xlsx,.xls';
+    fileInp.tabIndex=-1;
+    const choose=actionButton('选择文件','upload');
+    choose.onclick=()=>fileInp.click();
+    const meta=el('div','io-upload-file-info');
+    const fileName=el('strong','io-upload-filename','未选择文件');
+    const fileHint=el('span','io-upload-file-hint','支持 .xlsx、.xls · 自动分片上传');
+    meta.append(fileName,fileHint);
     rowIn.appendChild(fileInp);
-    body.appendChild(rowIn);
-    const status = el('div', 'modal-hint', '请选择 Excel 文件。');
-    body.appendChild(status);
-    const bGo = el('button', 'primary', '开始上传');
-    const act = el('div', 'modal-actions');
-    const bCancel = el('button', '', '取消');
-    bCancel.onclick = closeModal;
-    act.appendChild(bGo);
-    act.appendChild(bCancel);
-    body.appendChild(act);
+    rowIn.append(meta,choose);
+    panel.appendChild(rowIn);
+    const status=el('div','io-upload-status','请选择需要上传的 Excel 文件。');
+    status.setAttribute('role','status');
+    const progress=el('progress','io-upload-progress');progress.max=1;progress.value=0;progress.hidden=true;
+    panel.append(status,progress);
+    const bGo=actionButton('开始上传','upload','primary'); bGo.disabled=true;
+    const act=el('div','io-upload-actions');
+    const bCancel=actionButton('取消','close');
+    bCancel.onclick=()=>{if(busy&&!confirm('停止本次上传？已经保存的分表将保留，正在提交的分表可能仍会完成。'))return;closeModal();};
+    act.append(bCancel,bGo);panel.appendChild(act);
     let busy = false;
+    let session=null;
+    fileInp.onchange=()=>{
+      session=null;progress.hidden=true;status.dataset.state='';
+      const f=fileInp.files?.[0];fileName.textContent=f?.name||'未选择文件';
+      fileHint.textContent=f?(f.size/1024/1024).toFixed(2)+' MB · '+(/\.xls$/i.test(f.name)?'Excel 97-2003':'Excel 工作簿'):'支持 .xlsx、.xls · 自动分片上传';
+      bGo.disabled=!f||!/\.xlsx?$/i.test(f.name);
+      bGo.lastChild.nodeValue='开始上传';
+      status.textContent=f?(bGo.disabled?'请选择 .xlsx 或 .xls 格式文件。':'文件就绪，可开始上传。'):'请选择需要上传的 Excel 文件。';
+    };
     bGo.onclick = async () => {
       if (busy) return;
       const f = fileInp.files && fileInp.files[0];
@@ -4530,9 +4643,27 @@
       const XL = window.XLSX;
       if (!XL) { status.textContent = 'Excel 组件尚未加载完成，请稍后重试。'; return; }
       busy = true;
-      bGo.disabled = true;
+      bGo.disabled = true;choose.disabled=true;fileInp.disabled=true;bCancel.lastChild.nodeValue='停止上传';status.dataset.state='';
+      const job=ioUploadJob={controller:new AbortController(),account:me};
+      const current=()=>ioUploadJob===job&&me===job.account&&!!me&&status.isConnected&&!job.controller.signal.aborted;
+      const check=()=>{if(!current())throw new Error('上传已取消');};
+      const request=async(action,data={},ms=45000)=>{
+        check();const controller=new AbortController();let timedOut=false;
+        const abort=()=>controller.abort();job.controller.signal.addEventListener('abort',abort,{once:true});
+        const timer=setTimeout(()=>{timedOut=true;abort();},ms);
+        try{
+          const r=action==='check'?await requestApi('GET','/api/me',undefined,controller.signal):await requestApi('POST','/api/io-item',{action,...data},controller.signal);
+          check();return r;
+        }catch(e){check();if(timedOut){const err=new Error('服务器响应超时');err.timeout=true;throw err;}throw e;}
+        finally{clearTimeout(timer);job.controller.signal.removeEventListener('abort',abort);}
+      };
       try {
+        status.textContent='正在检查后端连接…';
+        const identity=await request('check');
+        if(identity.username!==job.account.username)throw new Error('后端登录状态验证失败，请重新登录');
+        if(!session){
         status.textContent = '解析工作簿…（大文件需要几秒）';
+        await new Promise(resolve=>setTimeout(resolve,0));check();
         const ab = await f.arrayBuffer();
         const wb = XL.read(new Uint8Array(ab), { type: 'array', cellDates: false, cellNF: true });
         const date1904 = !!(wb.Workbook && wb.Workbook.WBProps && wb.Workbook.WBProps.date1904);
@@ -4629,38 +4760,40 @@
           sheets.push({ name: String(name).trim().slice(0, 60) || ('分表' + (sheets.length + 1)), columns: header, rows });
         });
         if (!sheets.length) throw new Error('Excel 中没有有效的工作表（每个分表的第一行需为表头）');
-        const serial = f.name.replace(/\.[^.]+$/, '');
-        let totalRows = 0;
-        let replaced = false;
-        const CH = 3 * 1024 * 1024; // 每片 3MB（base64 后约 4MB，避开云函数 6MB 请求上限）
-        for (const s of sheets) {
-          const json = JSON.stringify({ columns: s.columns, rows: s.rows });
-          const bytes = new TextEncoder().encode(json);
-          const chunks = Math.max(1, Math.ceil(bytes.length / CH));
-          const b1 = await api('POST', '/api/io-item', { action: 'upload-begin', serial, name: s.name, columns: s.columns, rowCount: s.rows.length, totalChunks: chunks });
-          for (let i = 0; i < chunks; i++) {
-            const slice = bytes.subarray(i * CH, Math.min(bytes.length, (i + 1) * CH));
-            await api('POST', '/api/io-item', { action: 'upload-chunk', uploadId: b1.uploadId, idx: i, dataBase64: u8ToB64(slice) });
-            status.textContent = '「' + s.name + '」上传中 ' + (i + 1) + ' / ' + chunks + ' 片（' + s.rows.length + ' 行）…';
-          }
-          const done = await api('POST', '/api/io-item', { action: 'upload-commit', uploadId: b1.uploadId });
-          replaced = replaced || !!done.replaced;
-          totalRows += done.rows || 0;
-          status.textContent = '「' + s.name + '」完成：' + (done.rows || 0) + ' 行';
+        session={serial:f.name.replace(/\.[^.]+$/,''),sheets,index:0,totalRows:0,replaced:false,entry:null};
         }
-        alert('已上传到「' + serial + '」：' + sheets.length + ' 个分表 / ' + totalRows + ' 行' + (replaced ? '（同名分表已更新，权限名单保留；未上传的分表不受影响）' : '（新建）'));
+        progress.hidden=false;progress.max=session.sheets.length;progress.value=session.index;
+        while(session.index<session.sheets.length){
+          check();const s=session.sheets[session.index];
+          if(!session.entry){const bytes=new TextEncoder().encode(JSON.stringify({columns:s.columns,rows:s.rows}));session.entry={bytes,size:ioUploadChunkSize(bytes.length),uploadId:'',idx:0};}
+          const report=(message,fraction)=>{
+            status.textContent='第 '+(session.index+1)+'/'+session.sheets.length+' 个分表 · '+s.name+'（'+fmt(s.rows.length)+' 行）\n'+message;
+            if(fraction!==undefined)progress.value=session.index+fraction*.9;
+          };
+          const done=await ioUploadSheet(session.entry,s,session.serial,request,report,check);
+          check();ioUploadAck(done.ok&&done.rows===s.rows.length,'服务器确认的行数与工作簿不一致');
+          session.replaced=session.replaced||!!done.replaced;session.totalRows+=done.rows;
+          session.sheets[session.index]=null;session.index++;session.entry=null;progress.value=session.index;
+        }
+        alert('已上传到「'+session.serial+'」：'+session.sheets.length+' 个分表 / '+session.totalRows+' 行'+(session.replaced?'（同名分表已更新，权限名单保留；未上传的分表不受影响）':'（新建）'));
         closeModal();
         ioBookId = '';
         ioSheetId = '';
         ioWin = { sheetId: '', from: 0, total: 0, rows: [], loading: false, capReached: false, err: '' };
+        pendingReads.clear();
         refreshIo();
       } catch (e) {
-        status.textContent = '上传失败：' + e.message;
-        bGo.disabled = false;
+        if(current()){
+          const step=status.textContent;status.dataset.state='error';
+          status.textContent=(session?'已完成 '+session.index+'/'+session.sheets.length+' 个分表。':'尚未提交任何分表。')+'\n'+step+'\n上传失败：'+e.message;
+          bGo.lastChild.nodeValue=session?'继续上传':'重新上传';
+        }
+      } finally {
+        if(ioUploadJob===job)cancelIoUpload();
+        busy=false;bGo.disabled=!fileInp.files?.[0];choose.disabled=false;fileInp.disabled=false;bCancel.lastChild.nodeValue='取消';
       }
-      busy = false;
     };
-    setTimeout(() => fileInp.focus(), 0);
+    setTimeout(() => choose.focus(), 0);
   }
 
   function renderIoPage() {
@@ -5486,7 +5619,7 @@
       const fresh=await api('GET','/api/payments');
       if(!current())return;
       if(!Array.isArray(fresh.rows))throw new Error('款项数据加载失败');
-      job.worker=new Worker(new URL('io-export-worker.js?v=20261219-fix63',document.baseURI));
+      job.worker=new Worker(new URL('io-export-worker.js?v=20261219-fix64',document.baseURI));
       job.worker.onerror=()=>{job.workerError=new Error('Excel 导出组件运行失败');job.reject?.(job.workerError);};
       job.worker.onmessageerror=job.worker.onerror;
       for(const sheet of paymentExportSheets(fresh.rows)){
@@ -6912,6 +7045,7 @@
   // ---------- 弹窗 ----------
   function openModal(title, wide) {
     cancelIoExport();
+    cancelIoUpload();
     $('#modal-title').textContent = title;
     $('#modal-body').innerHTML = '';
     $('#modal-box').classList.toggle('modal-wide', !!wide); // 账号管理等宽弹窗
@@ -6920,6 +7054,7 @@
 
   function closeModal() {
     cancelIoExport();
+    cancelIoUpload();
     $('#modal-mask').classList.add('hidden');
     $('#modal-body').innerHTML = '';
     $('#modal-box').classList.remove('modal-wide');
