@@ -168,7 +168,6 @@ input, textarea { font-family: inherit; outline: none; }
   padding: 9px 10px; border-radius: 8px; cursor: pointer;
   font-size: 13px; margin-bottom: 4px;
 }
-.history-item:hover { background: #2c2d2f; }
 .history-item .hi-title { color: #ddd; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .history-item .hi-sub { color: #8a8a8a; font-size: 12px; margin-top: 2px; }
 .side-footer { border-top: 1px solid #333; padding-top: 10px; }
@@ -705,7 +704,6 @@ tr.recv-row-overdue td.col-date-t { color: #d93025; font-weight: 700; }
   border: 1px solid #d9dce1; border-radius: 8px;
 }
 .recv-table tbody tr.row-editable { cursor: pointer; }
-.recv-table tbody tr.row-editable:hover td { background: #f5f7ff; }
 /* 备注列：自动换行，占满剩余宽度 */
 .stock-note { white-space: pre-wrap; word-break: break-word; }
 /* 账号管理里的岗位下拉 */
@@ -854,7 +852,7 @@ tr.recv-row-overdue td.col-date-t { color: #d93025; font-weight: 700; }
 /* 季度统计块：沿用黄色，格式与月度表一致 */
 .perf-quarter-block .perf-quarter-table th, .perf-quarter-block .perf-quarter-table td { background: #fff7e6; }
 .perf-quarter-block .perf-quarter-table thead th { background: #ffefc2; }
-.perf-quarter-total td { background: #ffefc2 !important; font-weight: 700; }
+.perf-quarter-total td { background-color: #ffefc2 !important; font-weight: 700; }
 /* 无库存产品统计弹窗 */
 .nostock-table .edit-input { width: 110px; }
 .nostock-table td:first-child .edit-input { width: 170px; }
@@ -1088,7 +1086,7 @@ select.todo-owner { border: 1px solid #dce3ef; background: #f7f9fe; border-radiu
 .io-pager button:disabled { opacity: .45; cursor: default; }
 
 .io-table tbody tr.io-result { cursor: pointer; }
-.io-table tbody tr.io-result:hover td, .io-table tbody tr.io-result:focus-visible td { background: #edf3ff; }
+.io-table tbody tr.io-result:focus-visible td { background: #edf3ff; }
 .io-table tbody tr.io-located td { background: #fff1bb; box-shadow: inset 0 1px #edc554, inset 0 -1px #edc554; }
 .io-table tbody tr.io-located td:first-child { border-left: 3px solid #da9614; }
 .stock-toolbar button.io-back { color: #335cd2; background: #edf3ff; border-color: #cbd9fe; }
@@ -1142,7 +1140,6 @@ button:focus-visible, [tabindex]:focus-visible, select:focus-visible { outline:2
 .price-content { font-variant-numeric:tabular-nums; }
 .price-content th,.price-content .stock-table th { color:#344d6a; background:#eff4fa; font-weight:600; }
 .price-content td { border-bottom-color:#e8edf4; }
-.price-content tbody tr:not([class]):hover td:not([class]) { background-color:#f1f7ff; }
 .price-content .io-table tbody tr.io-located td { background:#fff1bb; }
 .stock-toolbar button,.price-tab,.price-search,.edit-input,.io-pager button { border-radius:7px; border-color:#d4dfea; }
 .stock-toolbar button:not(.primary):not(.danger):not(.active):not(.io-edit-btn):not(:disabled):hover,.price-tab:not(.active):hover { background:#f1f6fe; border-color:#abc6f0; }
@@ -1154,7 +1151,6 @@ button:focus-visible, [tabindex]:focus-visible, select:focus-visible { outline:2
 #todo-info .todo-filter { font-size:14px; padding:9px 6px 12px; color:#52667e; border-radius:0; }
 #todo-info .todo-filter.active { color:var(--brand); background:transparent; box-shadow:inset 0 -3px var(--brand); }
 .todo-filter.active { color:var(--brand); background:var(--soft); }
-.todo-row:hover { background:#f8fbff; }
 .todo-count { color:#435970; font-weight:600; }
 .todo-toolbar { background:#fafdff; }
 .todo-owner { color:#233e63; }
@@ -1181,7 +1177,6 @@ button:focus-visible, [tabindex]:focus-visible, select:focus-visible { outline:2
 #history-page .price-toolbar { justify-content:space-between; }
 .history-list { min-height:0; padding:0 16px; }
 .history-list .history-item { display:flex; align-items:center; flex-wrap:wrap; gap:4px 16px; margin:0; padding:16px 48px 16px 9px; border-radius:0; border-bottom:1px solid #e8edf4; }
-.history-list .history-item:hover { background:#f4f8fe; }
 .history-item .hi-title { flex:1 1 230px; font-size:14px; font-weight:550; color:#1f3b5d; }
 .history-item .hi-sub { color:var(--muted); font-variant-numeric:tabular-nums; margin:0; }
 .history-item .hi-del { color:#75859a; padding:8px; }
@@ -1250,3 +1245,13 @@ body button:is(.ui-action,.btn-edit,.stock-toolbar button,.form-row button).dang
 body button.danger:enabled:hover { background:#fff1f1; border-color:#e9a4a7; }
 body button:focus-visible { outline:2px solid #729ef0; outline-offset:2px; }
 body button.ui-action:disabled { opacity:.55; cursor:not-allowed; }
+
+/* 数据行悬停：所有单元格同步显示浅蓝叠层，保留底色、异常文字和编辑焦点。 */
+@media (any-hover: hover) and (any-pointer: fine) {
+  :is(#app-view, #modal-box) :is(tbody, table) > tr:hover > td {
+    background-image:linear-gradient(rgba(56,141,244,.08), rgba(56,141,244,.08));
+  }
+  :is(#app-view, #modal-box) :is(.todo-row, .history-item, .user-row, .order-row, .imp-row, .total-pick-row):hover {
+    background-color:#f1f7ff;
+  }
+}
