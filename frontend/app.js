@@ -231,6 +231,8 @@
   function doLogout(expired) {
     token = '';
     me = null;
+    ioEditTails.clear();
+    ioEntering = null;
     chatContext = [];
     localStorage.removeItem('qa_token');
     sessionStorage.removeItem('qa_imp_token');
@@ -331,6 +333,8 @@
     stopIoLockHeartbeat();
     ioPollVer.clear();
     ioTails.clear();
+    ioEditTails.clear();
+    ioEntering = null;
     $('#io-content').replaceChildren();
     ioWarmBook = null;
     ioTodayCache.clear();
@@ -3196,12 +3200,12 @@
   // 出入库浏览端自动同步：每 30 秒拉一次元数据（轻量），当前分表数据版本变化时自动重拉行并提示。
   // 一个人保存后，所有人的表格自动对齐到最新数据，不再需要手动刷新。
   setInterval(async () => {
-    if (curPage !== 'io' || !ioData || ioEdit || ioSaving || $('#modal-mask') && !$('#modal-mask').classList.contains('hidden')) return; // 弹窗打开时不动
+    if (curPage !== 'io' || !ioData || ioEdit || ioSaving || ioEntering || $('#modal-mask') && !$('#modal-mask').classList.contains('hidden')) return; // 弹窗打开时不动
     const sheetId = ioSheetId;
     if (!sheetId) return;
     let d = null;
     try { d = await api('GET', '/api/io'); } catch (e) { return; }
-    if (!d || !d.books || ioEdit || ioSaving || sheetId !== ioSheetId) return;
+    if (!d || !d.books || ioEdit || ioSaving || ioEntering || sheetId !== ioSheetId) return;
     ioData = d;
     let cur = null;
     (d.books || []).forEach((b) => {
@@ -3941,8 +3945,10 @@
 
   // 只在当前登录会话预取，限制同时下载的分表和常驻的行数。
   const ioTails = new Map();
+  const ioEditTails = new Map();
+  let ioEntering = null;
   let ioWarmBook = null;
-  function dropIoCache(sheetId) { ioTails.delete(sheetId); }
+  function dropIoCache(sheetId) { ioTails.delete(sheetId); ioEditTails.delete(sheetId); }
   function cacheIoWindow() {
     if (ioWin.editRange || ioWin.context || ioWin.filtered || ioWin.err) return;
     const entry = ioTails.get(ioWin.sheetId);
@@ -3967,28 +3973,33 @@
       if (me !== account) throw new Error('登录账号发生变化');
       const from = Math.max(0, total - 800);
       const res = total ? await api('POST', '/api/io-rows', { sheetId: sheet.id, from, to: total }) : { rows: [] };
-      return entry.data = { from, total, rows: res.rows };
+      return entry.data = { from, total, rows: res.rows, version: res.version ?? sheet.version ?? 0 };
     })();
     entry.request.catch(() => { if (ioTails.get(sheet.id) === entry) dropIoCache(sheet.id); });
     return entry;
   }
   function warmIoSheets(book) {
     if (!book) return;
-    const key = JSON.stringify([book.id, book.sheets.map(dailyKey)]);
+    const key = JSON.stringify([book.id, book.sheets.map(s => [dailyKey(s), !!s.canEdit])]);
     if (ioWarmBook?.key === key) return;
     const job = ioWarmBook = { key };
     const account = me;
-    const queue = book.sheets.filter(s => s.id !== ioSheetId).sort((a,b) => Number(dailySheet(b)) - Number(dailySheet(a)));
+    // 登录时 loadIo 选择默认工作簿，优先预取当前分表的编辑数据。
+    const queue = book.sheets.slice().sort((a,b) => Number(b.id === ioSheetId) - Number(a.id === ioSheetId) || Number(dailySheet(b)) - Number(dailySheet(a)));
     async function worker() {
       while (queue.length && ioWarmBook === job && account === me) {
         const s = queue.shift();
         try {
+          if (s.canEdit && !s.selfView && dailySheet(s)) await requestIoEditTail(s).request;
+          if (ioWarmBook !== job || account !== me) return;
           if (dailySheet(s)) await fetchDaily(s, '', 0);
           else await requestIoTail(s).request;
+          if (ioWarmBook !== job || account !== me) return;
+          if (s.canEdit && !s.selfView && !dailySheet(s)) await requestIoEditTail(s).request;
         } catch { /* 页面打开时可重试 */ }
       }
     }
-    worker(); worker();
+    worker();
   }
 
   function ioCellStr(v) {
@@ -4052,10 +4063,10 @@
     input.maxLength = 200;
     input.placeholder = '查询全部日期、全部列';
     input.value = ioQuery;
-    input.disabled = !!editing || !!ioSaving;
+    input.disabled = !!editing || !!ioSaving || !!ioEntering;
     const run = (page = 0) => {
       clearTimeout(ioTimer);
-      if (ioSheetId !== sheet.id || ioEdit || ioSaving ) return;
+      if (ioSheetId !== sheet.id || ioEdit || ioSaving || ioEntering) return;
       if (ioWin.err || (ioQuery && ioQuery === input.value.trim() && ioPage === page)) {
         ioWin.key = '';
         ioTodayCache.clear();
@@ -4125,9 +4136,42 @@
   }
 
   const IO_BATCH = 200;
+  // 原始编辑窗口缓存 400 行，与当天/全表查询缓存分开。
+  function ioEditKey(sheet) {
+    return JSON.stringify([sheet.id, sheet.version || 0, Number(sheet.rowCount)]);
+  }
+  function requestIoEditTail(sheet) {
+    const key = ioEditKey(sheet);
+    const cached = ioEditTails.get(sheet.id);
+    if (cached?.key === key) {
+      ioEditTails.delete(sheet.id);
+      ioEditTails.set(sheet.id, cached);
+      return cached;
+    }
+    const account = me, total = Number(sheet.rowCount);
+    const from = Math.max(0, total - IO_BATCH * 2);
+    const entry = { key };
+    if (ioEditTails.size >= 12 && !ioEditTails.has(sheet.id)) ioEditTails.delete(ioEditTails.keys().next().value);
+    ioEditTails.set(sheet.id, entry);
+    entry.request = (async () => {
+      if (!sheet.canEdit || sheet.selfView || !Number.isSafeInteger(total) || total < 0) throw new Error('分表不可编辑');
+      const prior = !dailySheet(sheet) ? ioTails.get(sheet.id) : null;
+      let rows;
+      if (prior?.key === dailyKey(sheet)) {
+        const data = await prior.request;
+        if (data.total === total && data.version === (sheet.version || 0) && data.from <= from && data.rows.length === total - data.from) rows = data.rows.slice(from - data.from);
+      }
+      if (!rows) rows = total ? await readIoRange(sheet, from, total) : [];
+      if (me !== account) throw new Error('登录账号发生变化');
+      return entry.data = { from, total, rows, version: sheet.version || 0 };
+    })();
+    entry.request.catch(() => { if (ioEditTails.get(sheet.id) === entry) ioEditTails.delete(sheet.id); });
+    return entry;
+  }
+
   async function readIoRange(sheet, from, to) {
     const data = await api('POST', '/api/io-rows', { sheetId: sheet.id, from, to });
-    if (data.total !== Number(sheet.rowCount) || data.rows.length !== to - from) {
+    if (data.total !== Number(sheet.rowCount) || data.rows.length !== to - from || (data.version != null && data.version !== (sheet.version || 0))) {
       throw new Error('分表内容发生变化，请刷新后重试');
     }
     return data.rows;
@@ -4162,7 +4206,11 @@
       const from = up ? Math.max(0, edge - IO_BATCH) : edge;
       const to = up ? edge : Math.min(win.total, edge + IO_BATCH);
       if (to <= from || pending.has(up)) return;
-      const request = readIoRange(sheet, from, to).then(rows => ({ rows, from }), error => ({ error }));
+      const prefetched = win.prefetched;
+      const raw = prefetched && from >= prefetched.from && to <= prefetched.from + prefetched.rows.length
+        ? Promise.resolve(prefetched.rows.slice(from - prefetched.from, to - prefetched.from).map(row => ({ ...row, v: row.v.slice() })))
+        : readIoRange(sheet, from, to);
+      const request = raw.then(rows => ({ rows, from }), error => ({ error }));
       pending.set(up, request);
     }
     async function extend(up) {
@@ -4204,12 +4252,16 @@
 
   async function loadIo() {
     const box = $('#io-content');
+    if (ioEntering) return;
     if (ioEdit && box.querySelector('tbody')) return;
     if (ioData) { renderIoPage(); refreshIo(); return; } // 缓存秒开 + 后台静默刷新
     box.innerHTML = '';
     box.appendChild(el('div', 'modal-hint', '加载中…'));
     try {
-      ioData = await api('GET', '/api/io');
+      const account = me;
+      const data = await api('GET', '/api/io');
+      if (account !== me || !me || ioEntering || ioEdit || ioSaving) return;
+      ioData = data;
       renderIoPage();
     } catch (e) {
       box.innerHTML = '';
@@ -4221,8 +4273,9 @@
   }
 
   function refreshIo() {
+    const account = me;
     api('GET', '/api/io').then((d) => {
-      if (ioEdit || ioSaving) return;
+      if (account !== me || !me || ioEdit || ioSaving || ioEntering) return;
       ioData = d;
       const fresh = d.books.flatMap(b => b.sheets).find(s => s.id === ioSheetId);
       if (fresh && ioWin.context && fresh.version === ioWin.version) return;
@@ -4459,7 +4512,7 @@
     }
     const context = ioWin.context;
     const confirmLeaveEdit = () => {
-      if (ioSaving) return false;
+      if (ioSaving || ioEntering) return false;
       if (!ioEdit) return true;
       const tb = $('#io-content tbody');
       const newHas = tb ? Array.from(tb.querySelectorAll('tr.io-new-row')).some((tr) => {
@@ -4522,37 +4575,56 @@
         const bEdit = actionButton('开始修改', 'edit', 'io-edit-btn');
         startEditButton = bEdit;
         bEdit.onclick = async () => {
-          if (bEdit.disabled) return;
+          if (bEdit.disabled || ioEntering) return;
           bEdit.disabled = true;
+          bEdit.lastChild.nodeValue = '正在进入…';
           clearTimeout(ioTimer);
-          const origin = ioWin;
+          const account = me;
+          const job = ioEntering = { sheetId: sheet.id };
+          const current = () => ioEntering === job && me === account && sheet.id === ioSheetId && curPage === 'io';
           let locked = false;
+          let refresh = false;
+          // 预取未完成时与取锁同时等待，避免串行发起两次网络请求。
+          const tail = requestIoEditTail(sheet).request.then(data => ({ data }), error => ({ error }));
           try {
             const r = await api('POST', '/api/io-item', { action: 'lock', sheetId: sheet.id, op: 'acquire' });
             locked = true;
-            if (origin !== ioWin || sheet.id !== ioSheetId || r.version !== (origin.version ?? sheet.version)) {
-              bEdit.disabled = false;
-              ioReleaseLock(sheet.id);
-              refreshIo();
+            if (!current()) return;
+            if (r.version !== (sheet.version || 0)) {
+              dropIoCache(sheet.id);
+              refresh = true;
+              ioToast('分表内容有更新，请再次点击开始修改');
               return;
             }
-            const total = Number(sheet.rowCount);
-            const from = Math.max(0, total - IO_BATCH);
-            const rows = total ? await readIoRange(sheet, from, total) : [];
-            if (origin !== ioWin || sheet.id !== ioSheetId || curPage !== 'io') {
-              ioReleaseLock(sheet.id);
-              bEdit.disabled = false;
-              return;
+            let result = await tail;
+            if (!current()) return;
+            if (result.error) {
+              // 预取失败时持锁重试：仍检查原表行数和版本。
+              ioEditTails.delete(sheet.id);
+              result = { data: await requestIoEditTail(sheet).request };
             }
-            ioWin = { sheetId: sheet.id, from, rows, total, editRange: true, version: r.version };
-            ioEdit = { sheetId: sheet.id, dirty: new Map(), newRows: [], hasLock: true, baseVersion: (r && r.version) != null ? r.version : (sheet.version || 0) };
+            if (!current()) return;
+            const data = result.data;
+            if (data.version !== r.version || data.total !== Number(sheet.rowCount)) throw new Error('分表内容发生变化，请刷新后重试');
+            const from = Math.max(0, data.total - IO_BATCH);
+            const rows = data.rows.slice(from - data.from).map(row => ({ ...row, v: row.v.slice() }));
+            ioWin = { sheetId: sheet.id, from, rows, total: data.total, editRange: true, version: r.version,
+              prefetched: { from: data.from, rows: data.rows } };
+            ioEdit = { sheetId: sheet.id, dirty: new Map(), newRows: [], hasLock: true, baseVersion: r.version };
+            ioEntering = null;
+            locked = false; // 编辑态接管锁，沿用保存/取消释放机制。
             startIoLockHeartbeat(sheet);
             renderIoPage();
           } catch (e) {
-            if (locked) ioReleaseLock(sheet.id);
-            bEdit.disabled = false;
-            alert(e.message);
-            refreshIo(); // 拿一下最新锁状态（显示谁在编辑）
+            if (current()) { alert(e.message); refresh = true; }
+          } finally {
+            if (locked && me === account) ioReleaseLock(sheet.id);
+            if (ioEntering === job) ioEntering = null;
+            if (bEdit.isConnected) { bEdit.disabled = false; bEdit.lastChild.nodeValue = '开始修改'; }
+            if (me === account && curPage === 'io' && !ioEdit) {
+              if (refresh) refreshIo();
+              else renderIoPage();
+            }
           }
         };
         bar.appendChild(bEdit);
@@ -4627,8 +4699,11 @@
     }
     warmIoSheets(book);
     const windowReady = ioWin.sheetId === sheet.id;
-    // showDaily 命中预加载缓存时会同步更新 ioWin，且不会再次渲染。
-    if (startEditButton && dailySheet(sheet)) startEditButton.disabled = !windowReady;
+    // 编辑窗口独立于当天浏览窗口，即使当天查询尚未返回也可以申请编辑锁。
+    if (startEditButton) {
+      startEditButton.disabled = !!ioEntering;
+      if (ioEntering) startEditButton.lastChild.nodeValue = '正在进入…';
+    }
 
     // 数据表：列 = 上传文件表头（与导出文件一致，无系统附加列）
     // 列宽：日期/时间列加宽到能放下完整日期，序号/SN 列收窄
