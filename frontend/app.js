@@ -231,6 +231,7 @@
   }
 
   function doLogout(expired) {
+    clearInterval(backupAlertTimer);
     token = '';
     me = null;
     ioEditTails.clear();
@@ -246,7 +247,23 @@
     if (expired) $('#login-err').textContent = '登录已失效，请重新登录';
   }
 
+  let backupAlertTimer, checkingBackupAlerts=false;
+  async function checkBackupAlerts(){
+    if(checkingBackupAlerts || me?.role!=='admin'||document.hidden)return;
+    const account=me;
+    checkingBackupAlerts=true;
+    try{
+      const data=await api('GET','/api/backup-alerts');
+      for(const notice of data.alerts||[]){
+        if(me!==account||document.hidden)return;
+        alert(notice.label+'邮件备份失败\n'+notice.day+' 首次发送及三次重试均失败。\n'+notice.reason+'。请在设置中检查并手动补发。');
+        if(me===account)await api('POST','/api/backup-alerts',{id:notice.id});
+      }
+    }catch(e){/* 下次轮询继续检查，兼容旧版后端 */}finally{checkingBackupAlerts=false;}
+  }
   function enterApp() {
+    clearInterval(backupAlertTimer);
+    if(me.role==='admin'){checkBackupAlerts();backupAlertTimer=setInterval(checkBackupAlerts,60000);}
     $('#login-view').classList.add('hidden');
     $('#app-view').classList.remove('hidden');
     const who = $('#whoami');
@@ -3155,7 +3172,7 @@
           const statusNow = el('div', 'modal-hint', '');
           secMail.appendChild(statusNow);
           secMail.appendChild(el('div', 'modal-hint', '最近一次自动备份：' + (r.lastSentDate || '暂无记录')));
-          secMail.appendChild(el('div', 'modal-hint', '发送时间按北京时间计算；云函数休眠时将在下一次请求时补发。163/126 邮箱：登录网页版邮箱 → 设置 → POP3/SMTP/IMAP → 开启服务并生成「授权码」，把授权码填在上面（不是邮箱登录密码）。收件邮箱可填多个。'));
+          secMail.appendChild(el('div', 'modal-hint', '发送时间按北京时间计算；首次失败后每隔约一分钟重试，最多三次。云函数休眠会延迟发送，需配置定时唤醒。163/126 邮箱：登录网页版邮箱 → 设置 → POP3/SMTP/IMAP → 开启服务并生成「授权码」，把授权码填在上面（不是邮箱登录密码）。收件邮箱可填多个。'));
         } catch (e) {
           secMail.innerHTML = '';
           secMail.appendChild(el('div', 'modal-hint', '邮件备份配置加载失败：' + e.message + '（需先部署最新 scf-deploy.zip）'));
@@ -4590,8 +4607,11 @@
         if(!ioUploadRetryable(e))throw e;
         entry.uncertain=true;
         report('提交响应中断，正在尝试确认服务器结果…',1);
-        const done=await queryCommit();
-        if(done)return done;
+        for(let attempt=0;attempt<6;attempt++){
+          if(attempt)await new Promise(resolve=>setTimeout(resolve,5000));
+          check(); const done=await queryCommit();
+          if(done)return done;
+        }
         throw new Error('服务器尚未确认保存，点击继续上传可核对并恢复同一任务。');
       }
     }
@@ -4679,7 +4699,7 @@
           // 合并单元格展开：合并区域内每一格都填上左上角（首格）的值。
           // 否则「外地」这类跨列合并表头只有第一格有值、其余格为空 → 尾部空表头列被丢弃 → 地址列数据丢失。
           const merges = ws['!merges'] || [];
-          grid = grid.map((r) => (r || []).slice());
+          // sheet_to_json 返回独立行，无需再次复制整张表。
           merges.forEach((m) => {
             if (!m || m.s == null || m.e == null) return;
             const fill = String(grid[m.s.r] && grid[m.s.r][m.s.c] != null ? grid[m.s.r][m.s.c] : '');
@@ -4757,6 +4777,7 @@
             rows.push(v);
           }
           if (rows.length > 500000) throw new Error('「' + name + '」超过 50 万行上限');
+          delete wb.Sheets[name];
           sheets.push({ name: String(name).trim().slice(0, 60) || ('分表' + (sheets.length + 1)), columns: header, rows });
         });
         if (!sheets.length) throw new Error('Excel 中没有有效的工作表（每个分表的第一行需为表头）');
