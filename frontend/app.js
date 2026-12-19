@@ -1258,6 +1258,19 @@
     return s; // 非数字内容原样显示
   }
 
+  function stockAction(label, path, tone = '') {
+    const button = el('button', ('stock-action ' + tone).trim(), label);
+    const ns = 'http://www.w3.org/2000/svg';
+    const icon = document.createElementNS(ns, 'svg');
+    icon.setAttribute('viewBox', '0 0 24 24');
+    icon.setAttribute('aria-hidden', 'true');
+    const line = document.createElementNS(ns, 'path');
+    line.setAttribute('d', path);
+    icon.appendChild(line);
+    button.prepend(icon);
+    return button;
+  }
+
   function renderStockPage() {
     const box = $('#stock-content');
     box.innerHTML = '';
@@ -1297,11 +1310,11 @@
       bar.appendChild(bCancel);
     } else {
       if (stockData.canEdit) {
-        const bAdd = el('button', 'primary', '＋ 新增配件');
+        const bAdd = stockAction('新增配件', 'M12 4v16M4 12h16', 'primary');
         bAdd.classList.add('desk-only'); // 手机端隐藏：新增配件是桌面管理操作
         bAdd.onclick = openStockItemModal;
         bar.appendChild(bAdd);
-        const bEdit = el('button', 'primary', '✏️ 批量修改');
+        const bEdit = stockAction('批量修改', 'M14 6l4 4M4 20l4-1L21 6l-4-4L4 15zM13 20h8');
         bEdit.classList.add('desk-only'); // 手机端隐藏：批量修改是桌面管理操作
         bEdit.onclick = enterStockBatchEdit;
         bar.appendChild(bEdit);
@@ -1313,18 +1326,18 @@
         bar.appendChild(bWh);
       }
       if (stockData.canImport) {
-        const bImport = el('button', 'primary', '⇪ 导入 Excel');
+        const bImport = stockAction('导入 Excel', 'M12 16V3M7 8l5-5 5 5M4 14v6h16v-6');
         bImport.classList.add('desk-only'); // 手机端隐藏
         bImport.onclick = () => $('#stock-file').click();
         bar.appendChild(bImport);
       }
       if (stockData.canExport) {
-        const bExport = el('button', 'primary', '⇩ 导出 Excel');
+        const bExport = stockAction('导出 Excel', 'M12 3v13M7 11l5 5 5-5M4 14v6h16v-6');
         bExport.classList.add('desk-only'); // 手机端隐藏
         bExport.onclick = exportStockExcel;
         bar.appendChild(bExport);
       }
-      const bNs = el('button', 'primary', '📋 无库存产品统计');
+      const bNs = stockAction('无库存产品统计', 'M4 3h16v18H4zM8 16v-4m4 4V7m4 9v-6', 'stock-report');
       bNs.title = '查看/维护无库存产品统计（修改权限由管理员在设置中指定）';
       bNs.onclick = openNoStockModal;
       bar.appendChild(bNs);
