@@ -1138,3 +1138,11 @@ body button.ui-action:disabled { opacity:.55; cursor:not-allowed; }
   .io-mail-row .edit-input {width:100%;min-height:42px}
   .io-mail-actions button {flex:1 0 auto}
 }
+
+#picture-pick,#picture-strip button{display:grid;place-items:center;color:#2159ab;background:#eff5ff;border:1px solid #ccdcf3;border-radius:10px;width:44px;height:44px;padding:0;flex:none}
+#picture-strip{display:flex;align-items:center;gap:10px;background:#f3f7fc;color:#344d6a;font-size:13px;padding:8px 14px;border-top:1px solid #dce6f2}
+#picture-strip img{width:62px;height:54px;object-fit:contain;background:white;border-radius:6px}
+#picture-strip button{margin-left:auto;font-size:21px}
+#picture-strip span{overflow-wrap:anywhere}
+#input{min-width:0}
+@media(max-width:768px){.chat-main .input-bar{padding:9px;gap:7px}#send{padding:10px 14px;min-height:44px}}

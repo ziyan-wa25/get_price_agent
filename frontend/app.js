@@ -326,6 +326,7 @@
 
   // 切换账号时必须清空的按用户缓存 + 回到报价页
   function resetUserData() {
+    clearPicture();
     for(const job of manualJobs.values())clearTimeout(job.timer);
     manualJobs.clear();renderManualJobs();
     cancelIoExport();
@@ -415,6 +416,7 @@
   }
 
   function newChat() {
+    clearPicture();
     chatContext = [];
     cardsClear();
     $('#messages').innerHTML = '';
@@ -462,33 +464,103 @@
     scrollBottom();
   }
 
-  function setSending(on) {
-    $('#send').disabled = on;
+  let picture='',pictureVersion=0,preparing=false;
+  function setSending(on){
+    $('#send').disabled=on||preparing;
+    $('#picture-pick').disabled=on;
+    $('#picture-strip button').disabled=on;
   }
-
-  async function send() {
-    const ta = $('#input');
-    const text = ta.value.trim();
-    if (!text || sending) return;
-    ta.value = '';
-    ta.style.height = 'auto';
-    appendUserMsg(text);
-    chatContext.push({ role: 'user', content: text });
-    sending = true;
-    setSending(true);
-    const tip = appendTyping();
-    try {
-      const r = await api('POST', '/api/chat', { messages: chatContext });
-      tip.remove();
-      appendAssistantMsg(r.reply, r.quote || null);
-      chatContext.push({ role: 'assistant', content: r.contextSummary || r.reply || '' });
-    } catch (e) {
-      tip.remove();
-      appendAssistantMsg('出错了：' + e.message, null);
-    } finally {
-      sending = false;
-      setSending(false);
-      $('#input').focus();
+  function clearPicture(){
+    pictureVersion++;picture='';preparing=false;
+    $('#picture-strip img').removeAttribute('src');
+    $('#picture-strip img').classList.add('hidden');
+    $('#picture-strip').classList.add('hidden');
+    setSending(sending);
+  }
+  async function choosePicture(file){
+    if(!file||sending)return;
+    clearPicture();
+    const version=pictureVersion;
+    const label=$('#picture-strip span');
+    $('#picture-strip').classList.remove('hidden');
+    preparing=true;setSending(false);label.textContent='正在处理图片…';
+    try{
+      if(!['image/jpeg','image/png','image/webp'].includes(file.type)||file.size>15*1024*1024)
+        throw Error('请选择 15 MB 以内的 JPG、PNG 或 WebP 图片');
+      const source=new Image(),url=URL.createObjectURL(file);
+      try{source.src=url;await source.decode();}finally{URL.revokeObjectURL(url);}
+      if(version!==pictureVersion)return;
+      const canvas=document.createElement('canvas');
+      const size=Math.max(source.naturalWidth,source.naturalHeight);
+      for(const limit of [2400,2000,1600,1280]){
+        const scale=Math.min(1,limit/size);
+        canvas.width=Math.max(1,Math.round(source.naturalWidth*scale));
+        canvas.height=Math.max(1,Math.round(source.naturalHeight*scale));
+        const ctx=canvas.getContext('2d');
+        ctx.fillStyle='white';ctx.fillRect(0,0,canvas.width,canvas.height);
+        ctx.drawImage(source,0,0,canvas.width,canvas.height);
+        const jpeg=canvas.toDataURL('image/jpeg',.9);
+        if(jpeg.startsWith('data:image/jpeg;base64,')&&jpeg.length<=1900000){picture=jpeg;break;}
+      }
+      if(!picture)throw Error('请裁剪配置区域后重试');
+      const thumb=$('#picture-strip img');thumb.src=picture;thumb.classList.remove('hidden');
+      label.textContent='发送后由 DeepSeek 识别配置，请先遮挡敏感信息。可补充文字。';
+    }catch(e){if(version===pictureVersion)label.textContent='图片处理失败，'+e.message;}
+    finally{if(version===pictureVersion){preparing=false;setSending(sending);}}
+  }
+  $('#picture-pick').onclick=()=>$('#picture-file').click();
+  $('#picture-file').onchange=e=>{choosePicture(e.target.files[0]);e.target.value='';};
+  $('#picture-strip button').onclick=clearPicture;
+  $('#input').addEventListener('paste',e=>{
+    const file=Array.from(e.clipboardData?.files||[]).find(f=>f.type.startsWith('image/'));
+    if(file){e.preventDefault();choosePicture(file);}
+  });
+  async function send(){
+    const ta=$('#input'),context=chatContext,account=me;
+    let text=ta.value.trim();
+    if((!text&&!picture)||sending||preparing)return;
+    const image=picture,version=pictureVersion;
+    sending=true;setSending(true);
+    const current=()=>context===chatContext&&me===account;
+    try{
+      if(image){
+        ta.readOnly=true;
+        const label=$('#picture-strip span');
+        label.textContent='正在识别机型、规格和数量…';
+        try{
+          const result=await api('POST','/api/quote-image',{image});
+          if(!current()||version!==pictureVersion)return;
+          if(!result.specs)throw Error('未获取配置，请确认后端版本');
+          text=(text||'请按图片配置报价')+'\n图片识别结果：\n'+result.specs;
+          clearPicture();
+          if(result.uncertain||text.length>8000){
+            ta.value=text;ta.dispatchEvent(new Event('input'));
+            appendAssistantMsg('请核对输入框中的识别内容，补充模糊信息并控制在 8000 字以内，再发送报价。',null);
+            return;
+          }
+        }catch(e){
+          if(current()&&version===pictureVersion)label.textContent=e.status===404?'图片报价需要更新云函数，文字报价仍可使用。':e.message;
+          return;
+        }finally{ta.readOnly=false;}
+      }
+      ta.value='';ta.style.height='auto';
+      appendUserMsg(text);
+      const tip=appendTyping();
+      const msg={role:'user',content:text};
+      try{
+        const r=await api('POST','/api/chat',{messages:[...context,msg]});
+        if(!current())return;
+        appendAssistantMsg(r.reply,r.quote||null);
+        context.push(msg,{role:'assistant',content:r.contextSummary||r.reply||''});
+      }catch(e){
+        if(current()){
+          appendAssistantMsg('出错了：'+e.message,null);
+          if(!ta.value)ta.value=text;
+        }
+      }finally{tip.remove();}
+    }finally{
+      sending=false;setSending(false);
+      if(current()&&!$('#chat-page').classList.contains('hidden'))ta.focus();
     }
   }
 
@@ -4520,7 +4592,7 @@
       const snapshot = await getBook();
       const signature = ioExportSignature(snapshot);
       // 先读取 10000 行，根据实际响应大小调整至最多 20000 行；超限失败后缩小分页。
-      job.worker = new Worker(new URL('io-export-worker.js?v=20261219-fix66', document.baseURI));
+      job.worker = new Worker(new URL('io-export-worker.js?v=20261220-fix67', document.baseURI));
       const workerFailed = message => {
         job.workerError = new Error(message);
         job.reject?.(job.workerError);
@@ -5720,7 +5792,7 @@
       const fresh=await api('GET','/api/payments');
       if(!current())return;
       if(!Array.isArray(fresh.rows))throw new Error('款项数据加载失败');
-      job.worker=new Worker(new URL('io-export-worker.js?v=20261219-fix66',document.baseURI));
+      job.worker=new Worker(new URL('io-export-worker.js?v=20261220-fix67',document.baseURI));
       job.worker.onerror=()=>{job.workerError=new Error('Excel 导出组件运行失败');job.reject?.(job.workerError);};
       job.worker.onmessageerror=job.worker.onerror;
       for(const sheet of paymentExportSheets(fresh.rows)){
