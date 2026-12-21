@@ -5,11 +5,12 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
   <title>鑫潮海办公系统</title>
-  <meta name="theme-color" content="#4d6bfe">
-  <link rel="manifest" href="manifest.json">
-  <link rel="icon" type="image/png" href="icon-192.png">
-  <link rel="apple-touch-icon" href="icon-192.png">
-  <link rel="stylesheet" href="styles.css?v=20261221-fix69">
+  <meta name="theme-color" content="#082437">
+  <link rel="manifest" href="manifest.json?v=70">
+  <link rel="icon" type="image/png" href="icon-192.png?v=70">
+  <link rel="icon" type="image/svg+xml" href="xch-tab.svg">
+  <link rel="apple-touch-icon" href="icon-192.png?v=70">
+  <link rel="stylesheet" href="styles.css?v=20261221-fix70">
 </head>
 
 <body>
@@ -18,9 +19,8 @@
   <main id="login-view" class="login-wrap hidden">
     <section class="login-card" aria-labelledby="login-title">
       <header class="login-heading">
-        <img class="login-mark" src="icon-192.png" alt="" width="51" height="51">
-        <h1 id="login-title">鑫潮海办公系统</h1>
-        <p>登录工作台</p>
+        <h1 id="login-title"><img class="login-mark" src="xch.svg" alt="鑫潮海办公系统"></h1>
+        <p>登录办公系统</p>
       </header>
       <form id="login-form" class="login-form" method="post" novalidate>
         <div class="login-field">
@@ -53,7 +53,7 @@
   <!-- 主界面 -->
   <div id="app-view" class="app hidden">
     <aside class="sidebar">
-      <div class="side-title"><img src="icon-192.png" width="31" height="31" alt="">鑫潮海办公系统<button class="mobile-close" aria-label="关闭菜单">×</button></div>
+      <div class="side-title"><picture><source media="(max-width:768px)" srcset="xch.svg"><img src="xch-light.svg" alt="鑫潮海办公系统"></picture><button class="mobile-close" aria-label="关闭菜单">×</button></div>
       <div class="side-duo">
         <button id="new-chat" class="new-chat-btn side-btn">新建报价</button>
         <button id="btn-prices" class="new-chat-btn side-btn price-entry">配件价格表</button>
@@ -209,11 +209,11 @@
 
   <script src="config.js?v=20261120-fix43"></script>
   <script src="xlsx.full.min.js?v=20261120-fix43"></script>
-  <script src="app.js?v=20261221-fix69"></script>
+  <script src="app.js?v=20261221-fix70"></script>
   <script>
     // PWA：注册 Service Worker（仅 https 或 localhost 生效；用 file:// 本地打开时自动跳过，不影响任何现有功能）
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || ['localhost', '127.0.0.1'].indexOf(location.hostname) !== -1)) {
-          window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js?v=20261221-fix69').catch(function () {}); });
+          window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js?v=20261221-fix70').catch(function () {}); });
     }
   </script>
 </body>

@@ -4631,7 +4631,7 @@
       const snapshot = await getBook();
       const signature = ioExportSignature(snapshot);
       // 先读取 10000 行，根据实际响应大小调整至最多 20000 行；超限失败后缩小分页。
-      job.worker = new Worker(new URL('io-export-worker.js?v=20261221-fix69', document.baseURI));
+      job.worker = new Worker(new URL('io-export-worker.js?v=20261221-fix70', document.baseURI));
       const workerFailed = message => {
         job.workerError = new Error(message);
         job.reject?.(job.workerError);
@@ -5831,7 +5831,7 @@
       const fresh=await api('GET','/api/payments');
       if(!current())return;
       if(!Array.isArray(fresh.rows))throw new Error('款项数据加载失败');
-      job.worker=new Worker(new URL('io-export-worker.js?v=20261221-fix69',document.baseURI));
+      job.worker=new Worker(new URL('io-export-worker.js?v=20261221-fix70',document.baseURI));
       job.worker.onerror=()=>{job.workerError=new Error('Excel 导出组件运行失败');job.reject?.(job.workerError);};
       job.worker.onmessageerror=job.worker.onerror;
       for(const sheet of paymentExportSheets(fresh.rows)){

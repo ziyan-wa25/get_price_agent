@@ -27,12 +27,7 @@ input, textarea { font-family: inherit; outline: none; }
   box-shadow: 0 16px 52px #24335a10, 0 3px 10px #24335a06;
 }
 .login-heading { margin-bottom: 29px; text-align: center; }
-.login-mark {
-  display: block;
-  margin: 0 auto 16px;
-  border-radius: 12px;
-  box-shadow: 0 5px 13px #4d6bfe26;
-}
+.login-mark { display:block; width:min(232px,95%); height:auto; margin:0 auto 18px; }
 .login-heading h1 { font-size: clamp(23px, 5vw, 29px); line-height: 1.35; font-weight: 750; }
 .login-heading p { margin-top: 6px; color: #636f82; font-size: 14px; line-height: 1.5; }
 .login-form { display: grid; gap: 16px; }
@@ -919,13 +914,18 @@ select.todo-owner { border: 1px solid #dce3ef; background: #f7f9fe; border-radiu
 body { color:var(--ink); -webkit-font-smoothing:antialiased; }
 button,select { font-family:inherit; }
 button:focus-visible, [tabindex]:focus-visible, select:focus-visible { outline:2px solid #79a6ff; outline-offset:2px; }
-.login-wrap { background:radial-gradient(ellipse at 50% 0,#dce9fa,transparent 65%),#f4f7fb; }
+.login-wrap { background:radial-gradient(ellipse at 50% 0,#d5ebed,transparent 65%),#f4f7fb; }
+.login-card .login-submit {background:#08394a;box-shadow:0 4px 12px #0824371c}
+.login-card .login-submit:hover:not(:disabled){background:#006d70;box-shadow:0 4px 12px #006d7026}
+.login-card .login-input:focus-within{border-color:#00777b;box-shadow:0 0 0 3px #006d701a}
 .login-card { border:1px solid #dde5f0; box-shadow:0 20px 55px #1b395414; }
 .login-submit, .input-bar button, .todo-add-btn, .stock-toolbar button.primary { background:var(--brand); border-color:var(--brand); }
 .sidebar { background:linear-gradient(170deg,#132d4e,#10243d 64%,#101f35); color:#dbe5f3; padding:16px 14px; overflow-y:auto; scrollbar-width:thin; scrollbar-color:#45617d transparent; }
 .sidebar > * { flex-shrink:0; }
 .side-title { display:flex; align-items:center; gap:10px; font-size:16px; letter-spacing:.5px; font-weight:650; padding:3px 5px 21px; }
-.side-title img { border-radius:9px; }
+.side-title picture {display:block;width:164px;max-width:85%}
+.side-title img {display:block;width:100%;height:auto}
+@media(min-width:769px){.sidebar .side-title{justify-content:center;padding:5px 0 18px}}
 .side-duo { padding-bottom:15px; margin-bottom:12px; border-bottom:1px solid #ffffff1c; }
 .side-duo .new-chat-btn { border:1px solid #ffffff35; background:#ffffff09; font-size:13px; color:#fff; border-radius:7px; min-height:38px; }
 .side-duo .new-chat-btn:is(:hover,.active) { background:#294b74; border-color:#83afff; }
@@ -1088,7 +1088,7 @@ body button.ui-action:disabled { opacity:.55; cursor:not-allowed; }
   #app-view {height:100vh;height:100dvh;--dock:calc(64px + env(safe-area-inset-bottom));background:#f3f6fb}
   .chat-main {padding-bottom:var(--dock);min-height:0;background:inherit}
   .work-head {padding:env(safe-area-inset-top) 14px 0;min-height:52px;gap:9px}
-  .work-head:before {content:'';width:28px;height:28px;background:url(icon-192.png) center/cover;border-radius:9px}
+  .work-head:before {content:'';width:33px;height:26px;background:url(xch-mark.svg) center/contain no-repeat}
   .work-head h1 {font-size:17px;margin-right:auto}
   #work-date {font-size:11px;color:#667994}
   .mobile-nav {display:flex;position:fixed;inset:auto 0 0;z-index:35;height:var(--dock);padding:5px 5px calc(5px + env(safe-area-inset-bottom));background:white;border-top:1px solid #dce5f1;box-shadow:0 -5px 20px #13385d08}

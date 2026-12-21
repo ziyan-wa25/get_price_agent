@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 400">
+<style>svg{--ink:#082437;--accent:#006d70;fill:var(--ink)}</style>
+<g><rect width="400" height="400" rx="82" fill="#082437"/><g transform="translate(25 78)" style="--accent:#5bd7d3;fill:white"><g fill-rule="evenodd">
+<path fill="var(--accent)" d="M1 5H107Q122 5 133 19L175 69L153 95Q114 78 81 112Z M164 164L173 153Q207 170 239 156L337 244H228Q214 244 204 232Z"/>
+<path d="M153 95L175 69L230 13Q241 0 258 0H350L297 100Q267 157 205 124Q176 106 153 95Z M263 17L257 29H321L327 17Z M250 42L244 54H308L314 42Z M237 66L231 78H295L301 66Z"/>
+<path d="M0 245L63 150Q92 109 151 142L173 153L164 164L124 226Q112 245 95 245Z"/>
+</g></g></g></svg>
