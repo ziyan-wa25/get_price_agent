@@ -1148,7 +1148,24 @@ body button.ui-action:disabled { opacity:.55; cursor:not-allowed; }
 @media(max-width:768px){.chat-main .input-bar{padding:9px;gap:7px}#send{padding:10px 14px;min-height:44px}}
 
 
-#stock-tools,.phone-photo{display:none}
+#stock-tools,.phone-photo,#send svg{display:none}
+@media(max-width:768px){
+  #stock-content tr[data-count]{align-items:center;gap:2px;padding:0 2px 4px}
+  #stock-content tr[data-count]:before{content:attr(data-count);margin-right:auto;color:#5a708a;font-size:13px}
+  #stock-content tr[data-count] th.stock-control{flex:none;background:none;border:0;padding:0 9px;font-size:0;min-height:38px}
+  #stock-content th[data-sort]:after{content:attr(data-sort);font-size:13px;font-weight:500;color:#385b81}
+  #stock-content th[data-sort]:not([aria-sort=none]):after{color:#1256c0;font-weight:700}
+  #stock-content tbody td.stock-note.empty-note{display:none}
+  #stock-content tbody td.stock-note:before{background:#edf4ff;color:#285795;padding:3px 6px;border-radius:6px;justify-self:start;font-weight:500}
+  #stock-content tbody td.stock-note.stock-wh:before{background:#e5f5f0;color:#236a59;content:'库房备注'}
+  .quote-card .qc-pane thead{display:none}
+  .chat-page .input-bar #send{display:grid;place-items:center;width:44px;height:44px;flex:none;padding:0;border-radius:14px}
+  #send span{display:none}
+  #send svg{display:block}
+  .chat-page #input{padding:9px 11px;line-height:24px;overflow-y:auto}
+  .mnav-btn{min-width:0;white-space:nowrap}
+  body:has(#btn-prices.hidden) [data-target=btn-prices],body:has(#btn-history.hidden) [data-target=btn-history]{display:none}
+}
 @media(max-width:768px){
   #stock-page>.price-toolbar{display:flex;flex-wrap:wrap;max-height:none;gap:8px}
   #stock-search{flex:1;min-width:0;height:44px;padding:8px 12px}

@@ -9,7 +9,7 @@
   <link rel="manifest" href="manifest.json">
   <link rel="icon" type="image/png" href="icon-192.png">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <link rel="stylesheet" href="styles.css?v=20261221-fix68">
+  <link rel="stylesheet" href="styles.css?v=20261221-fix69">
 </head>
 
 <body>
@@ -96,7 +96,7 @@
           <input id="picture-file" type="file" accept="image/jpeg,image/png,image/webp" hidden>
           <button id="picture-pick" title="上传配置图片，也可粘贴截图" aria-label="上传配置图片"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="4"/><circle cx="9" cy="9" r="2"/><path d="m3 18 5-5 4 4 5-6 4 5"/></svg></button>
           <textarea id="input" rows="1" placeholder="输入需求，Enter 发送 / Shift+Enter 换行&#10;"></textarea>
-          <button id="send">发送</button>
+          <button id="send" aria-label="发送报价需求"><span>发送</span><svg aria-hidden="true" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button>
         </div>
       </div>
       <!-- 配件价格表页 -->
@@ -188,10 +188,10 @@
     <!-- 手机底部导航（≤768px 才显示；点击转发到侧栏对应按钮，逻辑零重复） -->
     <div id="mobile-mask" class="mobile-mask"></div>
     <nav id="mobile-nav" class="mobile-nav" aria-label="常用功能">
-      <button class="mnav-btn" data-page="chat" data-target="new-chat"><span>AI 报价</span></button>
       <button class="mnav-btn" data-page="stock" data-target="btn-stock"><span>库存表</span></button>
-      <button class="mnav-btn" data-page="io" data-target="btn-io"><span>出入库</span></button>
-      <button class="mnav-btn" data-page="todo" data-target="btn-todo"><span>代办</span></button>
+      <button class="mnav-btn" data-page="chat" data-target="new-chat"><span>AI 报价</span></button>
+      <button class="mnav-btn" data-page="price" data-target="btn-prices"><span>配件价格</span></button>
+      <button class="mnav-btn" data-page="history" data-target="btn-history"><span>历史报价</span></button>
       <button class="mnav-btn" id="mnav-drawer" aria-expanded="false"><span>全部</span></button>
     </nav>
   </div>
@@ -209,11 +209,11 @@
 
   <script src="config.js?v=20261120-fix43"></script>
   <script src="xlsx.full.min.js?v=20261120-fix43"></script>
-  <script src="app.js?v=20261221-fix68"></script>
+  <script src="app.js?v=20261221-fix69"></script>
   <script>
     // PWA：注册 Service Worker（仅 https 或 localhost 生效；用 file:// 本地打开时自动跳过，不影响任何现有功能）
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || ['localhost', '127.0.0.1'].indexOf(location.hostname) !== -1)) {
-          window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js?v=20261221-fix68').catch(function () {}); });
+          window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js?v=20261221-fix69').catch(function () {}); });
     }
   </script>
 </body>

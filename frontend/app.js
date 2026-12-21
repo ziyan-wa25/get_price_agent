@@ -284,14 +284,17 @@
     loadHistory(); // 历史报价体积大，按需求不参与并行预取（避免压力过大），仅在登录时正常加载
     applyCachedPrefs(); // 先按本地缓存摆好侧栏顺序/开关（无闪动），云端确认紧随其后
     loadPrefs();
+    const mobile=window.matchMedia?.('(max-width:768px)').matches;
+    if(mobile&&!$('#btn-stock').classList.contains('hidden'))showPage('stock');
     prefetchAll();
-    if(!window.matchMedia?.('(max-width:768px)').matches)$('#input').focus();
+    if(!mobile)$('#input').focus();
   }
 
   function prefetchAll() {
     // 登录后限并发预取只读数据。
     const account = me;
     const queue = [loadStock, loadIo, loadTodos, loadRecv, loadInv, loadFav, loadApps, loadDispatch, loadPriceData, loadPerf, loadPayments, prefetchFavUsers, prefetchNoStock];
+    if(curPage==='stock')queue.shift();
     async function warm() {
       while (queue.length && account === me) {
         const load = queue.shift();
@@ -1563,6 +1566,16 @@
       trh.firstChild.appendChild(cbAll);
     }
     const tbl = el('table', 'stock-table');
+    if(plainView){
+      trh.dataset.count='共 '+items.length.toLocaleString('zh-CN')+' 种商品';
+      for(const th of trh.children){
+        if(!th.onclick)continue;
+        const byName=th.classList.contains('col-name');
+        const order=byName?stockNameSort:stockQtySort;
+        th.dataset.sort=(byName?'名称':'库存')+(order==='asc'?' ↑':order==='desc'?' ↓':' ⇅');
+        th.setAttribute('aria-sort',order==='asc'?'ascending':order==='desc'?'descending':'none');
+      }
+    }
     tbl.style.setProperty('--stock-fields',String(1+Number(!!stockData.canSeeCost)+Number(!!stockData.canSeePrice)));
     for(const th of trh.children)if(th.onclick||th.querySelector('input'))th.classList.add('stock-control');
     const thead = el('thead');
@@ -1640,6 +1653,7 @@
     }
     const addLabeled = (cls, text, label) => {
       const td = el('td', cls);
+      if(cls.includes('stock-note')&&!String(text).trim())td.classList.add('empty-note');
       td.dataset.label = label; // 手机卡片模式显示字段名（桌面表格不受影响）
       td.appendChild(el('span', 'cell-v', text)); // 数值包一层：手机端可靠收缩对齐
       tr.appendChild(td);
@@ -4617,7 +4631,7 @@
       const snapshot = await getBook();
       const signature = ioExportSignature(snapshot);
       // 先读取 10000 行，根据实际响应大小调整至最多 20000 行；超限失败后缩小分页。
-      job.worker = new Worker(new URL('io-export-worker.js?v=20261221-fix68', document.baseURI));
+      job.worker = new Worker(new URL('io-export-worker.js?v=20261221-fix69', document.baseURI));
       const workerFailed = message => {
         job.workerError = new Error(message);
         job.reject?.(job.workerError);
@@ -5817,7 +5831,7 @@
       const fresh=await api('GET','/api/payments');
       if(!current())return;
       if(!Array.isArray(fresh.rows))throw new Error('款项数据加载失败');
-      job.worker=new Worker(new URL('io-export-worker.js?v=20261221-fix68',document.baseURI));
+      job.worker=new Worker(new URL('io-export-worker.js?v=20261221-fix69',document.baseURI));
       job.worker.onerror=()=>{job.workerError=new Error('Excel 导出组件运行失败');job.reject?.(job.workerError);};
       job.worker.onmessageerror=job.worker.onerror;
       for(const sheet of paymentExportSheets(fresh.rows)){
@@ -7518,7 +7532,7 @@
   });
   ta.addEventListener('input', () => {
     ta.style.height = 'auto';
-    ta.style.height = Math.min(ta.scrollHeight, 160) + 'px';
+    ta.style.height = Math.min(ta.scrollHeight+2, 160) + 'px';
   });
 
   $('#price-search').addEventListener('input', () => {
@@ -7536,6 +7550,7 @@
     for(const b of mnav.querySelectorAll('button')){
       const icon=document.querySelector('#'+(b.dataset.target||'btn-apps')+' svg')?.cloneNode(true)||$('#btn-history svg').cloneNode(true);
       if(b.dataset.page==='chat')icon.querySelector('path').setAttribute('d','M4 3h16v14H9l-5 4z M8 8h8 M8 12h5');
+      if(b.dataset.page==='price')icon.querySelector('path').setAttribute('d','M3 4h18v16H3z M3 10h18 M3 15h18 M12 10v10');
       b.prepend(icon);
     }
     mnav.addEventListener('click', (e) => {
