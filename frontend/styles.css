@@ -1146,3 +1146,75 @@ body button.ui-action:disabled { opacity:.55; cursor:not-allowed; }
 #picture-strip span{overflow-wrap:anywhere}
 #input{min-width:0}
 @media(max-width:768px){.chat-main .input-bar{padding:9px;gap:7px}#send{padding:10px 14px;min-height:44px}}
+
+
+#stock-tools,.phone-photo{display:none}
+@media(max-width:768px){
+  #stock-page>.price-toolbar{display:flex;flex-wrap:wrap;max-height:none;gap:8px}
+  #stock-search{flex:1;min-width:0;height:44px;padding:8px 12px}
+  #stock-tools{display:block;min-width:64px;background:#e6effe;color:#194fa6;border:1px solid #c9dbf5;border-radius:11px;font-size:14px;height:44px}
+  #stock-info{order:3;flex:1 0 100%;min-width:0}
+  #stock-info span{display:block;white-space:normal;overflow-wrap:anywhere;font-size:12px}
+  #stock-page:not(.tools-open) :is(#stock-info,.stock-toolbar.main-sticky){display:none}
+  #stock-content{min-width:0;background:transparent;border:none;box-shadow:none;border-radius:0}
+  #stock-content>.stock-toolbar{flex-wrap:wrap;position:static;gap:6px;margin:0;padding:8px;border-radius:12px}
+  #stock-content>.stock-toolbar:not(.main-sticky){position:sticky;top:0;z-index:5;background:white}
+  #stock-content>.stock-toolbar>*{white-space:normal;overflow-wrap:anywhere;max-width:100%}
+  #stock-content .stock-total-inline{display:flex;flex-wrap:wrap;gap:5px 10px;margin:0;width:100%;font-size:12px}
+  #stock-content :is(.stock-table,thead,tbody){display:block;width:100%;min-width:0}
+  #stock-content thead tr{display:flex;gap:7px;padding:4px 0 8px}
+  #stock-content thead:not(:has(.stock-control)){display:none}
+  #stock-content thead th{display:none}
+  #stock-content thead th.stock-control{display:flex;align-items:center;justify-content:center;gap:5px;width:auto;flex:1;position:static;border-radius:10px;background:#fff;box-shadow:none;font-size:13px;min-height:40px}
+  #stock-content th.col-check:before{content:'全选标记';}
+  #stock-content input[type=checkbox]{width:20px;height:20px}
+  #stock-content tbody tr{display:grid;grid-template-columns:repeat(var(--stock-fields,3),minmax(0,1fr));gap:9px 6px;padding:13px 14px;border:1px solid #dae5f0;background:#fff;border-radius:14px;margin-bottom:9px;box-shadow:0 2px 5px #15397006}
+  #stock-content tbody tr.stock-row-zero{border-color:#f4caca;background:#fff6f5}
+  #stock-content tbody tr.stock-row-del{border-color:#d24444;background:#fff1f1}
+  #stock-content tbody td{display:block;min-width:0;width:auto;height:auto;padding:0;border:0;text-align:left;white-space:normal;overflow-wrap:anywhere;word-break:normal;background:transparent;line-height:1.5}
+  #stock-content tbody td:not(.num){grid-column:1/-1}
+  #stock-content tbody td.col-seq{grid-column:-2/-1;grid-row:1;text-align:right;font-size:12px;line-height:24px;color:#647691}
+  #stock-content tbody td.col-seq:before{content:'#'}
+  #stock-content tbody tr:has(.col-seq) td.col-name-t{grid-row:1;grid-column:1/-1;margin-right:55px}
+  #stock-content tbody td.col-name-t{font-size:16px;color:#142f50;font-weight:650}
+  #stock-content tbody td.num{font-size:16px;font-weight:650;font-variant-numeric:tabular-nums}
+  #stock-content tbody td:is(.num,.stock-note,.col-check):before{content:attr(data-label);display:block;font-size:12px;color:#60758f;font-weight:400;white-space:nowrap}
+  #stock-content tbody td.stock-note{display:grid;grid-template-columns:78px minmax(0,1fr);align-items:baseline;font-size:14px;border-top:1px solid #e6edf4;padding-top:8px;white-space:pre-wrap}
+  #stock-content .cell-v{min-width:0;white-space:pre-wrap;overflow-wrap:anywhere}
+  #stock-content .stock-note .cell-v:empty:after{content:'—';color:#8696a8}
+  #stock-content .stock-cell-input{width:100%;min-width:0;height:42px}
+  #stock-content textarea.stock-cell-input{height:auto;resize:vertical;field-sizing:content;min-height:76px}
+  #stock-content tbody td.col-check{display:flex;gap:8px;align-items:center}
+  .chat-page .messages{padding:12px 10px;min-height:0}
+  .messages .msg{margin:0 0 14px;gap:6px;overflow-wrap:anywhere}
+  .messages .msg:has(.quote-card)>.avatar{display:none}
+  .messages .bubble{background:#e4efff;color:#173f75;max-width:93%}
+  .quote-start{margin:clamp(10px,7dvh,60px) auto 12px;width:min(100%,420px);background:white;border:1px solid #dfe8f3;padding:24px 14px 14px;border-radius:20px;text-align:left}
+  .quote-start h2{font-size:25px;margin:10px 0 6px}
+  .quote-start p{font-size:14px}
+  .quote-links{display:grid;grid-template-columns:1fr 1fr;margin:18px 0 8px;gap:6px}
+  .quote-links button,.phone-photo{min-height:46px;padding:7px;border-radius:11px}
+  .phone-photo{display:block;background:#215ab8;color:white;font-size:15px;border:0;width:100%}
+  .quote-card :is(.qc-head,.qc-foot,.qc-tabs){flex-wrap:wrap;gap:6px;padding:10px}
+  .qc-pane{padding:6px 10px}
+  .quote-card button{min-height:40px;padding:6px 10px}
+  .qc-pane tr{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;padding:10px 0;border-bottom:1px solid #e2eaf4}
+  .qc-pane tr td,.qc-pane tr td.num{display:block;min-width:0;padding:0;border:0;text-align:left;overflow-wrap:anywhere;white-space:normal;font-size:14px}
+  .qc-pane tr td:first-child,.qc-pane tr td.op-col{grid-column:1/-1;width:100%;font-weight:600;line-height:1.6}
+  .qc-pane tr:not(.qc-total-row) td.num:before{display:block;font-size:12px;color:#61758e;margin-bottom:3px}
+  .qc-pane tr:not(.qc-total-row) td:nth-child(2):before{content:'单价'}
+  .qc-pane tr:not(.qc-total-row) td:nth-child(3):before{content:'数量'}
+  .qc-pane tr:not(.qc-total-row) td:nth-child(4):before{content:'小计'}
+  .qc-pane tr td:nth-child(4){color:#1755ac;font-weight:650}
+  .qc-pane tr.qc-total-row{display:flex;justify-content:space-between}
+  .qc-pane tr.qc-total-row td{width:auto}
+  .qc-pane tr.qc-total-row td:empty{display:none}
+  .qc-pane td input,.qc-pane td select{min-width:0;max-width:100%}
+  .qc-foot .qc-btn{flex:1 0 auto}
+  .chat-page .input-bar{background:white;border-top:1px solid #dce5f0}
+  #input{max-height:24dvh}
+  @media(max-height:540px){
+    #app-view:has(#input:focus){--dock:0px}
+    body:has(#input:focus) #mobile-nav{display:none}
+  }
+}

@@ -9,7 +9,7 @@
   <link rel="manifest" href="manifest.json">
   <link rel="icon" type="image/png" href="icon-192.png">
   <link rel="apple-touch-icon" href="icon-192.png">
-  <link rel="stylesheet" href="styles.css?v=20261220-fix67">
+  <link rel="stylesheet" href="styles.css?v=20261221-fix68">
 </head>
 
 <body>
@@ -111,7 +111,8 @@
       <div id="stock-page" class="price-page hidden">
         <div class="price-toolbar">
           <div id="stock-info" class="stock-info"></div>
-          <input id="stock-search" class="price-search" placeholder="搜索货品名称">
+          <input id="stock-search" class="price-search" placeholder="搜索货品名称或备注">
+          <button id="stock-tools" aria-expanded="false">更多</button>
         </div>
         <div id="stock-content" class="price-content"></div>
       </div>
@@ -187,8 +188,8 @@
     <!-- 手机底部导航（≤768px 才显示；点击转发到侧栏对应按钮，逻辑零重复） -->
     <div id="mobile-mask" class="mobile-mask"></div>
     <nav id="mobile-nav" class="mobile-nav" aria-label="常用功能">
-      <button class="mnav-btn" data-page="chat" data-target="new-chat"><span>报价</span></button>
-      <button class="mnav-btn" data-page="stock" data-target="btn-stock"><span>库存</span></button>
+      <button class="mnav-btn" data-page="chat" data-target="new-chat"><span>AI 报价</span></button>
+      <button class="mnav-btn" data-page="stock" data-target="btn-stock"><span>库存表</span></button>
       <button class="mnav-btn" data-page="io" data-target="btn-io"><span>出入库</span></button>
       <button class="mnav-btn" data-page="todo" data-target="btn-todo"><span>代办</span></button>
       <button class="mnav-btn" id="mnav-drawer" aria-expanded="false"><span>全部</span></button>
@@ -208,11 +209,11 @@
 
   <script src="config.js?v=20261120-fix43"></script>
   <script src="xlsx.full.min.js?v=20261120-fix43"></script>
-  <script src="app.js?v=20261220-fix67"></script>
+  <script src="app.js?v=20261221-fix68"></script>
   <script>
     // PWA：注册 Service Worker（仅 https 或 localhost 生效；用 file:// 本地打开时自动跳过，不影响任何现有功能）
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || ['localhost', '127.0.0.1'].indexOf(location.hostname) !== -1)) {
-          window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js?v=20261220-fix67').catch(function () {}); });
+          window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js?v=20261221-fix68').catch(function () {}); });
     }
   </script>
 </body>

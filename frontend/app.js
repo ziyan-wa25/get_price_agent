@@ -285,13 +285,13 @@
     applyCachedPrefs(); // 先按本地缓存摆好侧栏顺序/开关（无闪动），云端确认紧随其后
     loadPrefs();
     prefetchAll();
-    $('#input').focus();
+    if(!window.matchMedia?.('(max-width:768px)').matches)$('#input').focus();
   }
 
   function prefetchAll() {
     // 登录后限并发预取只读数据。
     const account = me;
-    const queue = [loadIo, loadTodos, loadStock, loadRecv, loadInv, loadFav, loadApps, loadDispatch, loadPriceData, loadPerf, loadPayments, prefetchFavUsers, prefetchNoStock];
+    const queue = [loadStock, loadIo, loadTodos, loadRecv, loadInv, loadFav, loadApps, loadDispatch, loadPriceData, loadPerf, loadPayments, prefetchFavUsers, prefetchNoStock];
     async function warm() {
       while (queue.length && account === me) {
         const load = queue.shift();
@@ -387,6 +387,7 @@
     $('#history-search').value = '';
     $('#history-count').textContent = '';
     $('#price-content').innerHTML = '';
+    $('#stock-page').classList.remove('tools-open');$('#stock-tools').textContent='更多';$('#stock-tools').setAttribute('aria-expanded','false');
     $('#stock-content').innerHTML = '';
     $('#recv-content').innerHTML = '';
     $('#stock-info').innerHTML = '';
@@ -412,6 +413,9 @@
       links.appendChild(link);
     }
     wrap.appendChild(links);
+    const photo=el('button','phone-photo','从配置图片创建报价');
+    photo.onclick=()=>$('#picture-pick').click();
+    wrap.appendChild(photo);
     $('#messages').appendChild(wrap);
   }
 
@@ -1347,7 +1351,7 @@
     const items = (stockData && stockData.items) || [];
     if (!kw) return items;
     return items.filter((it) => String(it.name).toLowerCase().indexOf(kw) !== -1
-      || String(it.note || '').toLowerCase().indexOf(kw) !== -1);
+      || String(it.note || '').toLowerCase().includes(kw) || String(it.wh || '').toLowerCase().includes(kw));
   }
 
   function fmtQty(n) { const x = Number(n) || 0; return Number.isInteger(x) ? x.toLocaleString('zh-CN') : String(x); }
@@ -1401,6 +1405,14 @@
     const box = $('#stock-content');
     box.innerHTML = '';
     if (!stockData) return;
+    const panel=$('#stock-page'),tools=$('#stock-tools');
+    function expandStock(open){
+      panel.classList.toggle('tools-open',open);
+      tools.setAttribute('aria-expanded',String(open));
+      tools.textContent=open?'收起':'更多';
+    }
+    tools.onclick=()=>{expandStock(!panel.classList.contains('tools-open'));box.scrollTop=0;};
+    if(stockBatchMode)expandStock(false);
     const info = $('#stock-info');
     info.innerHTML = '';
     const t = stockData.lastImportAt
@@ -1551,6 +1563,8 @@
       trh.firstChild.appendChild(cbAll);
     }
     const tbl = el('table', 'stock-table');
+    tbl.style.setProperty('--stock-fields',String(1+Number(!!stockData.canSeeCost)+Number(!!stockData.canSeePrice)));
+    for(const th of trh.children)if(th.onclick||th.querySelector('input'))th.classList.add('stock-control');
     const thead = el('thead');
     thead.appendChild(trh);
     tbl.appendChild(thead);
@@ -1560,6 +1574,8 @@
       if (stockBatchMode === 'edit') tbody.appendChild(marked ? stockPlainRow(it, true, true) : stockEditRow(it));
       else if (stockBatchMode === 'wh') tbody.appendChild(stockWhRow(it));
       else tbody.appendChild(stockPlainRow(it, false, false, idx + 1));
+      const row=tbody.lastElementChild;
+      if(!plainView)Array.from(row.cells).forEach((cell,index)=>{cell.dataset.label=heads[index]==='删?'?'标记删除':heads[index];});
     });
     if (!items.length) {
       const tr = el('tr');
@@ -1644,6 +1660,15 @@
     return i;
   }
 
+  function stockNoteInput(value,oninput,wide){
+    if(!window.matchMedia?.('(max-width:768px)').matches)return stockCellInput(value,oninput,wide);
+    const area=el('textarea','edit-input stock-cell-input');
+    area.value=value??'';
+    area.rows=3;
+    area.oninput=oninput;
+    return area;
+  }
+
   function stockEditRow(orig) {
     const e = stockEdits[orig.name];
     const tr = el('tr', Number(orig.qty) === 0 ? 'stock-row-zero' : ''); // 库存量为 0 的行标红提示
@@ -1677,10 +1702,10 @@
       tr.appendChild(tdPrice);
     }
     const noteTd = el('td', 'stock-note');
-    noteTd.appendChild(stockCellInput(e.note, (ev) => { e.note = ev.target.value; }, true));
+    noteTd.appendChild(stockNoteInput(e.note, (ev) => { e.note = ev.target.value; }, true));
     tr.appendChild(noteTd);
     const tdWh = el('td', 'stock-note stock-wh');
-    tdWh.appendChild(stockCellInput(e.wh, (ev) => { e.wh = ev.target.value; }));
+    tdWh.appendChild(stockNoteInput(e.wh, (ev) => { e.wh = ev.target.value; }));
     tr.appendChild(tdWh);
     return tr;
   }
@@ -1770,7 +1795,7 @@
     if (stockData.canSeePrice) tr.appendChild(el('td', 'num', fmtSale(orig.price)));
     tr.appendChild(el('td', 'stock-note', orig.note || ''));
     const td = el('td', 'stock-note stock-wh');
-    td.appendChild(stockCellInput(stockWhEdits[orig.name] || '', (ev) => { stockWhEdits[orig.name] = ev.target.value; }));
+    td.appendChild(stockNoteInput(stockWhEdits[orig.name] || '', (ev) => { stockWhEdits[orig.name] = ev.target.value; }));
     tr.appendChild(td);
     return tr;
   }
@@ -4592,7 +4617,7 @@
       const snapshot = await getBook();
       const signature = ioExportSignature(snapshot);
       // 先读取 10000 行，根据实际响应大小调整至最多 20000 行；超限失败后缩小分页。
-      job.worker = new Worker(new URL('io-export-worker.js?v=20261220-fix67', document.baseURI));
+      job.worker = new Worker(new URL('io-export-worker.js?v=20261221-fix68', document.baseURI));
       const workerFailed = message => {
         job.workerError = new Error(message);
         job.reject?.(job.workerError);
@@ -5792,7 +5817,7 @@
       const fresh=await api('GET','/api/payments');
       if(!current())return;
       if(!Array.isArray(fresh.rows))throw new Error('款项数据加载失败');
-      job.worker=new Worker(new URL('io-export-worker.js?v=20261220-fix67',document.baseURI));
+      job.worker=new Worker(new URL('io-export-worker.js?v=20261221-fix68',document.baseURI));
       job.worker.onerror=()=>{job.workerError=new Error('Excel 导出组件运行失败');job.reject?.(job.workerError);};
       job.worker.onmessageerror=job.worker.onerror;
       for(const sheet of paymentExportSheets(fresh.rows)){
@@ -7476,7 +7501,7 @@
     try { sessionStorage.removeItem('qa_imp_token'); } catch (e) {}
     location.reload(); // 回到本窗口自己的登录态（admin 的 token 一直在 localStorage，无需重新输密码）
   };
-  $('#stock-search').oninput = () => renderStockPage();
+  $('#stock-search').oninput = () => {renderStockPage();$('#stock-content').scrollTop=0;};
   $('#inv-search').oninput = () => renderInvPage();
   $('#btn-logout').onclick = () => doLogout(false);
   $('#btn-admin').onclick = openAdminModal;
