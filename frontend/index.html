@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="zh-CN">
 
 <head>
@@ -209,11 +209,11 @@
 
   <script src="config.js?v=20261120-fix43"></script>
   <script src="xlsx.full.min.js?v=20261120-fix43"></script>
-  <script src="app.js?v=20261221-fix70"></script>
+  <script src="app.js?v=20261223-fix71"></script>
   <script>
     // PWA：注册 Service Worker（仅 https 或 localhost 生效；用 file:// 本地打开时自动跳过，不影响任何现有功能）
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || ['localhost', '127.0.0.1'].indexOf(location.hostname) !== -1)) {
-          window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js?v=20261221-fix70').catch(function () {}); });
+          window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js?v=20261223-fix71').catch(function () {}); });
     }
   </script>
 </body>

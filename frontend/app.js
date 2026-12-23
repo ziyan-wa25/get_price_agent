@@ -5281,6 +5281,7 @@
     // 编辑单元格：日期列点开原生日历；物流单号的「备注」列点开人名名单；其余直接可输入
     // afterEdit：空白行用——内容变更后的联动钩子（内容出现→自动生成日期；内容全清→自动清掉日期，行变回空行不会被提交）
     // onQtyStar：数量格专用（仅新行）——填写「10*」触发拆分 10/1…10/10，组内任一格清空则整组清空
+    const session = editing ? ioEdit : null;
     const editAttachCell = (td, h, ci, absIdx, rowVals, afterEdit, onQtyStar) => {
       if (ci === remarkIndex && !canStoreRemark) {
         td.title = '旧分表尚未包含备注字段；再次导入时会添加备注列';
@@ -5288,9 +5289,9 @@
       }
       const hStr = String(h || '');
       const commit = () => {
+        if (onQtyStar && onQtyStar()) return;
         if (rowVals) rowVals[ci] = ioCellText(td); else editMarkDirty(absIdx, ci, ioCellText(td));
         if (afterEdit) afterEdit();
-        if (onQtyStar) onQtyStar();
       };
       if (/日期|时间/.test(hStr)) {
         td.classList.add('io-date-cell');
@@ -5304,7 +5305,21 @@
       }
       td.setAttribute('contenteditable', 'true'); // attribute 方式：浏览器与 jsdom 均可靠
       td.spellcheck = false;
-      td.oninput = commit;
+      if (!onQtyStar) { td.oninput = commit; return; }
+      // 输入法确认前的临时空值不能触发整组清空。重复 input 读取的是展开后的值。
+      let composing = false;
+      td.addEventListener('compositionstart', () => { composing = true; });
+      td.addEventListener('compositionend', () => { composing = false; commit(); });
+      td.oninput = e => { if (!composing && !e.isComposing) commit(); };
+      td.onblur = () => { if (!composing && ioCellText(td) !== rowVals[ci]) commit(); };
+      td.addEventListener('paste', e => {
+        const text = e.clipboardData?.getData('text/plain');
+        if (!composing && text && parseQtyStar(text) !== null) {
+          e.preventDefault();
+          td.textContent = text;
+          commit();
+        }
+      });
     };
     const searchResults = ioWin.filtered && ioQuery && !editing && !ioSaving;
     const makeRow = (r, absIdx) => {
@@ -5319,7 +5334,7 @@
       if (absIdx === context?.idx || absIdx === ioWin.restore?.idx) tr.classList.add('io-located');
       cols.forEach((h, ci) => {
         const td = el('td', (colCls(String(h)) + remarkClass(ci)).trim());
-        const values = r.v || [];
+        const values = session?.dirty.get(absIdx) || r.v || [];
         td.textContent = ci === remarkIndex ? ioRemarkText(values, remarkIndex) : (/日期|时间/.test(String(h || '')) ? ioTrimTime(values[ci]) : (values[ci] ?? ''));
         if (editing) editAttachCell(td, h, ci, absIdx, null);
         tr.appendChild(td);
@@ -5334,9 +5349,9 @@
     const dateCi = cols.findIndex((h) => /日期|时间/.test(String(h)));
     const todayStr = beijingDay();
     const contentCis = cols.map((h, ci) => ({ h, ci })).filter((x) => !/序号|第.{0,4}个|日期|时间|合计|总数/.test(String(x.h || '')));
-    const ioBuildBlankRow = (seqNo) => {
+    const blankValues = seqNo => cols.map((h, ci) => ci === seqIdx && seqNo != null ? String(seqNo) : '');
+    const ioBuildBlankRow = rowVals => {
       const tr = el('tr', 'io-new-row');
-      const rowVals = cols.map((h, ci) => (ci === seqIdx && seqNo != null ? String(seqNo) : ''));
       const tds = [];
       cols.forEach((h, ci) => {
         const td = el('td', (colCls(String(h)) + remarkClass(ci)).trim());
@@ -5362,81 +5377,75 @@
     // ---- 数量拆分（扫码/批量录入提效）：新行数量格填「10*」→ 本行变 10/1 并自动补 9 行（10/2…10/10）。
     // 组内任何一格的数量被清空 → 整组数量全部清空（各行随之回空行，可正常删除，不会出现删不掉的行）。
     // 纯数字仍是普通数量；一次最多拆 200 行。组关系只在本次编辑会话内有效，保存后就是普通文本。
-    let ioRenumbering = false; // 重编号期间暂停重排（防止 dispatch input 递归触发）
-    const ioRenumberNewRows = (tbody) => {
-      if (seqIdx < 0 || ioRenumbering) return;
-      ioRenumbering = true;
-      try {
-        let n = 1;
-        tbody.querySelectorAll('tr.io-new-row').forEach((r) => {
-          const v = r._ioNewVals;
-          if (!v) return;
-          if (String(v[seqIdx] == null ? '' : v[seqIdx]).trim() !== '' || n === 1) {
-            v[seqIdx] = String(n);
-            r.children[seqIdx].textContent = String(n);
-            n++;
-          }
-        });
-      } finally { ioRenumbering = false; }
+    const parseQtyStar = text => {
+      const match = text.normalize('NFKC').replace(/[\u200B-\u200D\uFEFF]/g, '').trim().match(/^(\d+)\s*[*×]$/);
+      return match ? Number(match[1]) : null;
     };
-    const ioQtyClearCheck = (td) => {
-      const t = String(ioCellText(td)).trim();
-      if (t !== '' || !td._qtyGroup) return;
-      const grp = td._qtyGroup;
-      td._qtyGroup = null;
-      grp.forEach((c) => {
-        if (c === td) return;
-        c._qtyGroup = null;
-        if (String(ioCellText(c)).trim() !== '') {
-          c.textContent = '';
-          c.dispatchEvent(new Event('input', { bubbles: true })); // 走 commit：清值 + 清该行日期 → 行回空行
-        }
-      });
-    };
+    // 组关系随编辑草稿保留，不依赖单元格节点，也不写入服务器。
+    const groups = editing ? (session.qtyGroups ??= new Map()) : null;
     const ioQtyTryExpand = (td, ci, rowVals) => {
-      const t = String(ioCellText(td)).trim();
-      // 半角 * / 全角 ＊ / 乘号 × 都算拆分标记（中文输入法下常打出全角）
-      const m = t.match(/^(\d{1,4})\s*[*＊×]\s*$/);
-      if (!m) { ioQtyClearCheck(td); return; }
-      const x = parseInt(m[1], 10);
-      if (x > 200) {
-        alert('一次最多拆 200 行，请分批填写（例如先 200* 再 150*）');
-        td.textContent = '';
-        rowVals[ci] = '';
-        return;
-      }
-      td.textContent = x + '/1';
-      td.dispatchEvent(new Event('input', { bubbles: true })); // 走 commit：rowVals 更新
-      // 数量列不在 contentCis：若该行还没填其他内容，日期会被 afterEdit 清掉——这里补回当天日期
-      {
-        const tr0 = td.closest('tr');
-        if (dateCi >= 0 && !String(rowVals[dateCi] == null ? '' : rowVals[dateCi]).trim()) {
-          rowVals[dateCi] = todayStr;
-          if (tr0) tr0.children[dateCi].textContent = todayStr;
-        }
-      }
       const tr = td.closest('tr');
-      const tbody = tr.parentElement;
-      const grp = [td];
-      td._qtyGroup = grp;
-      const curSeq = seqIdx >= 0 ? Number(String(rowVals[seqIdx] == null ? '' : rowVals[seqIdx]).trim()) : NaN;
-      let prevTr = tr;
-      for (let i = 2; i <= x; i++) {
-        const ntr = ioBuildBlankRow(seqIdx >= 0 && Number.isFinite(curSeq) ? curSeq + (i - 1) : null);
-        const qtd = ntr.children[ci];
-        qtd._qtyGroup = grp;
-        grp.push(qtd);
-        tbody.insertBefore(ntr, prevTr.nextSibling);
-        prevTr = ntr;
-        qtd.textContent = x + '/' + i;
-        qtd.dispatchEvent(new Event('input', { bubbles: true })); // 走 commit：rowVals 更新
-        // 数量列不在 contentCis（普通数量行不算内容），但拆分行需要日期：手动补当天日期
-        if (dateCi >= 0 && !String(ntr._ioNewVals[dateCi] == null ? '' : ntr._ioNewVals[dateCi]).trim()) {
-          ntr._ioNewVals[dateCi] = todayStr;
-          ntr.children[dateCi].textContent = todayStr;
+      if (session !== ioEdit || tr?.parentNode !== tbody) return true;
+      const text = ioCellText(td).trim();
+      const count = parseQtyStar(text);
+      if (!groups.has(ci)) groups.set(ci, new WeakMap());
+      const byRow = groups.get(ci);
+      const group = byRow.get(rowVals);
+      if (count === null) {
+        if (!group) return false;
+        if (text === rowVals[ci]) return true;
+        // 手动改成别的值后解除关联，避免后续清空误伤新数据。
+        if (text) { byRow.delete(rowVals); return false; }
+        for (const row of tbody.querySelectorAll('tr.io-new-row')) {
+          const vals = row._ioNewVals;
+          if (byRow.get(vals) !== group) continue;
+          byRow.delete(vals);
+          vals[ci] = row.children[ci].textContent = '';
+          if (dateCi >= 0 && !contentCis.some(x => String(vals[x.ci] ?? '').trim())) {
+            vals[dateCi] = row.children[dateCi].textContent = '';
+          }
+        }
+        return true;
+      }
+      if (count < 1 || count > 200 || group) {
+        td.textContent = group ? rowVals[ci] : '';
+        ioToast(group ? '此处已有拆分数量，请在空白行输入。' : '一次可拆分 1 至 200 行');
+        return !!group;
+      }
+      const index = session.newRows.indexOf(rowVals);
+      if (index < 0) return true;
+      const date = rowVals[dateCi] || todayStr;
+      const batch = {};
+      const extra = [];
+      const fragment = document.createDocumentFragment();
+      for (let i = 2; i <= count; i++) {
+        const vals = blankValues(null);
+        vals[ci] = count + '/' + i;
+        if (dateCi >= 0) vals[dateCi] = date;
+        byRow.set(vals, batch);
+        extra.push(vals);
+        fragment.appendChild(ioBuildBlankRow(vals));
+      }
+      // 一次插入整批，避免逐格触发 input、重复布局和递归拆分。
+      rowVals[ci] = td.textContent = count + '/1';
+      byRow.set(rowVals, batch);
+      if (dateCi >= 0) rowVals[dateCi] = tr.children[dateCi].textContent = date;
+      session.newRows.splice(index + 1, 0, ...extra);
+      tr.after(fragment);
+      if (seqIdx >= 0 && nextSeqNo != null) {
+        let n = nextSeqNo + index + 1;
+        for (let row = tr.nextElementSibling; row?._ioNewVals; row = row.nextElementSibling) {
+          row._ioNewVals[seqIdx] = row.children[seqIdx].textContent = String(n++);
         }
       }
-      ioRenumberNewRows(tbody); // 拆分行插在中间：按 DOM 顺序重排全部新行序号，保证连续
+      return true;
+    };
+    const appendBlankRows = (count, start) => {
+      for (let i = 0; i < count; i++) {
+        const vals = blankValues(start == null ? null : start + i);
+        session.newRows.push(vals);
+        tbody.appendChild(ioBuildBlankRow(vals));
+      }
     };
     let seqIdx = -1;
     let nextSeqNo = null;
@@ -5448,16 +5457,20 @@
       if (/^\d+$/.test(seq)) nextSeqNo = Number(seq) + 1;
     }
     if (editing) {
-      for (let n = 0; n < 5; n++) tbody.appendChild(ioBuildBlankRow(nextSeqNo != null ? nextSeqNo + n : null));
+      if (session.newRows.length) session.newRows.forEach(vals => tbody.appendChild(ioBuildBlankRow(vals)));
+      else appendBlankRows(5, nextSeqNo);
       // 扫码枪录入：Enter = 跳到下一行同一列的格子继续录入；Shift+Enter 才是格内换行
       const isEditCell = (x) => !!(x && x.hasAttribute && x.hasAttribute('contenteditable'));
       tbody.addEventListener('keydown', (e) => {
-        if (e.key !== 'Enter' || e.shiftKey) return; // Shift+Enter 保留默认（格内换行）
+        if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.keyCode === 229) return; // Shift+Enter 保留默认（格内换行）
         const td = e.target;
         if (!isEditCell(td)) return;
         const tr = td.closest('tr');
         if (!tr || !tbody.contains(tr)) return;
         const ci = Array.prototype.indexOf.call(tr.children, td);
+        if (!tr.nextElementSibling && tr._ioNewVals) {
+          appendBlankRows(5, nextSeqNo == null ? null : nextSeqNo + session.newRows.length);
+        }
         const next = tr.nextElementSibling;
         const nt = next ? next.children[ci] : null;
         if (nt && isEditCell(nt)) {
@@ -5507,14 +5520,7 @@
         if (wrap.scrollHeight - wrap.scrollTop - wrap.clientHeight < 80) {
           const tb = wrap.querySelector('tbody');
           if (tb) {
-            let lastSeq = null;
-            const allRows = tb.querySelectorAll('tr.io-new-row');
-            if (allRows.length) {
-              const v = allRows[allRows.length - 1]._ioNewVals || [];
-              const sv = seqIdx >= 0 ? String(v[seqIdx] == null ? '' : v[seqIdx]).trim() : '';
-              if (/^\d+$/.test(sv)) lastSeq = Number(sv) + 1;
-            }
-            for (let n = 0; n < 10; n++) tb.appendChild(ioBuildBlankRow(lastSeq != null ? lastSeq + n : null));
+            if (session === ioEdit && wrap.isConnected) appendBlankRows(10, nextSeqNo == null ? null : nextSeqNo + session.newRows.length);
           }
         }
         return;
@@ -5608,10 +5614,8 @@
   }
   async function saveIoEdits(sheet) {
     if (!ioEdit || ioEdit.sheetId !== sheet.id) return;
-    const tbody = $('#io-content tbody');
     const updates = Array.from(ioEdit.dirty.entries()).map(([idx, values]) => ({ idx, values }));
-    const newRows = Array.from((tbody || { querySelectorAll: () => [] }).querySelectorAll('tr.io-new-row'))
-      .map((tr) => (tr._ioNewVals || []).slice())
+    const newRows = ioEdit.newRows.map(vals => vals.slice())
       .filter((vals) => vals.some((c, ci) => {
         const h = (sheet.columns || [])[ci] || '';
         if (/序号|第.{0,4}个/.test(h)) return false; // 纯空白行（仅自动序号）不提交
@@ -5627,11 +5631,10 @@
     // 快照：失败时回滚窗口并带着原改动回到编辑模式
     const snapshot = {
       dirty: new Map(ioEdit.dirty),
-      newRows: newRows.map((v) => v.slice()),
+      draft: ioEdit,
       rows: ioWin.rows.map(r => ({ ...r })),
       from: ioWin.from,
       total: ioWin.total,
-      baseVersion: ioEdit.baseVersion,
     };
     // 乐观落位：已改行写回窗口；新行进窗口尾部
     snapshot.dirty.forEach((values, idx) => {
@@ -5682,7 +5685,7 @@
         const s = (b.sheets || []).find((x) => x.id === sheet.id);
         if (s && !ioWin.filtered) s.rowCount = snapshot.total;
       });
-      ioEdit = { sheetId: sheet.id, dirty: snapshot.dirty, newRows: [], hasLock: true, baseVersion: snapshot.baseVersion };
+      ioEdit = snapshot.draft;
       startIoLockHeartbeat(sheet); // 回编辑模式：恢复心跳（锁仍持有）
       cacheIoWindow();
       renderIoPage();
