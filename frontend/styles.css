@@ -1595,3 +1595,73 @@ body .work-question.danger .question-actions button.primary:hover { background:#
   .account-metric:last-child strong { font-size:15px; }
   .modal-box .recv-edit-grid,.modal-box .stock-fields { grid-template-columns:minmax(0,1fr); }
 }
+
+/* 按需加载的两组手动邮件备份 */
+.mail-send-bar { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.mail-send-bar button { flex:none; }
+.mail-destination { min-width:0; overflow-wrap:anywhere; }
+.mail-destination span { display:block; color:var(--muted); font-size:12px; margin-bottom:4px; }
+.mail-destination strong { font-size:14px; color:var(--ink); font-weight:600; }
+.mail-options { border-top:1px solid #e4eaf2; padding-top:10px; }
+.mail-options summary { color:var(--brand); cursor:pointer; font-size:14px; font-weight:600; }
+.mail-options .io-mail-row { margin:12px 0; }
+.mail-options .io-mail-row .edit-input { width:100%; padding:9px 12px; font-size:14px; }
+.mail-options .io-mail-actions { justify-content:flex-end; }
+[data-backup-status]:empty { display:none; }
+@media(max-width:600px) {
+  .mail-send-bar { align-items:stretch; flex-direction:column; }
+  .mail-options .io-mail-row .edit-input { font-size:16px; flex-basis:100%; }
+}
+
+/* 报价明细 */
+.quote-card { border-color:#dce5f0; border-radius:14px; background:#fff; box-shadow:0 3px 12px #18345108; }
+.quote-card .qc-head { background:#f4f8ff; padding:14px 16px; border-color:#e2eaf5; }
+.quote-card .qc-machine { color:#1a385d; font-size:16px; overflow-wrap:anywhere; }
+.quote-card .qc-total { color:#b73332; font-size:17px; font-variant-numeric:tabular-nums; }
+.quote-card .qc-tabs { align-items:center; padding:12px 14px; gap:4px; }
+.quote-card .qc-tab { border:0; border-radius:7px; background:transparent; color:#576b80; padding:8px 14px; }
+.quote-card .qc-tab.active { color:#1f56ad; background:#eaf2ff; }
+.quote-card .qc-add { margin-left:auto; }
+.quote-card .qc-pane { border-top:none; padding-top:0; }
+.quote-card .qc-table { border-collapse:separate; border-spacing:0; }
+.quote-card .qc-table :is(th,td) { border:0; border-bottom:1px solid #e4ebf3; }
+.quote-card .qc-table th:first-child { border-radius:8px 0 0 0; }
+.quote-card .qc-table th:last-child { border-radius:0 8px 0 0; text-align:center; }
+.quote-card .qc-table .op-col { text-align:center; }
+.quote-card .qc-table .op-col button { margin:0; padding:5px 8px; min-height:30px; color:#275da5; background:#f1f6fd; border:1px solid transparent; box-shadow:none; font-size:13px; border-radius:7px; }
+.quote-card .qc-table .op-col button+button { margin-left:5px; }
+.quote-card .qc-table .op-col button.danger { color:#b23b49; background:transparent; }
+.quote-card .qc-table .op-col button:hover:enabled { background:#e3efff; color:#104da3; }
+.quote-card .qc-table .op-col button.danger:hover:enabled { background:#fff0f1; color:#ae2134; }
+.quote-card .qc-table .op-col button:disabled { opacity:.42; }
+.quote-card .qc-manual { display:inline-block; padding:1px 5px; margin-left:6px; color:#765123; background:#fdf3df; font-size:11px; border-radius:4px; vertical-align:middle; }
+.quote-card .qc-name-cell { overflow-wrap:anywhere; }
+.quote-card :is(.qc-name-editable,.cell-edit) { border-color:#b8c9df; }
+.quote-card .qc-total-row td { background:#f4f8fd; border:none; color:#17375e; }
+.quote-card .qc-total-row .qc-total-num { color:#b73332; }
+.quote-card .qc-checks,.quote-card .qc-notes { border:0; background:white; }
+.quote-card .qc-sub { color:#28476a; font-weight:600; }
+.quote-card .qc-foot { background:#f9fbfe; border-top:1px solid #e4ebf3; padding:14px; }
+.quote-card .qc-foot .primary { margin-left:auto; }
+.quote-card .qc-table .edit-input { width:100%; min-width:0; padding:7px; border-radius:7px; }
+.quote-card .qc-table .add-row td { background:#f8faff; vertical-align:top; }
+.quote-card .fz-list { position:static; min-width:0; max-height:200px; margin-top:4px; box-shadow:none; }
+.quote-card .fz-item { display:block; text-align:left; width:100%; background:white; border:0; overflow-wrap:anywhere; }
+.quote-card .fz-item:hover { background:#edf4ff; }
+.quote-card .fz-add-custom { background:none; padding:4px 2px; color:#245aa5; font-size:12px; border:0; }
+@media(min-width:769px) {
+  .quote-card .qc-table :is(th,td) { padding:9px 10px; }
+  .quote-card .qc-table .num { width:12%; min-width:68px; }
+  .quote-card .qc-table .op-col { width:150px; }
+  .quote-card .qc-table .num input { width:78px; }
+  .quote-card .qc-pane { overflow-x:auto; }
+}
+@media(max-width:768px) {
+  .quote-card .qc-table tr { padding:12px 0; gap:9px; }
+  .quote-card .qc-table .op-col { text-align:right; }
+  .quote-card .qc-table .op-col button { min-height:36px; padding:6px 12px; }
+  .quote-card .qc-table .edit-input { font-size:16px; }
+  .quote-card .qc-table tr.qc-total-row { background:#f4f8fd; padding:12px 9px; border-radius:8px; }
+  .quote-card .qc-head,.quote-card .qc-tabs,.quote-card .qc-foot { padding:10px; }
+  .quote-card .qc-tab { padding:6px 10px; }
+}

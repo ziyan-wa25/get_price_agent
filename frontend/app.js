@@ -21,7 +21,7 @@
   let chatContext = [];       // 发给后端的对话上下文 [{role, content}]
   let history = [];
   let cardSeq = 0;
-  const cards = {};           // cardId -> { quote, manual, overrides, editing, ... }
+  const cards = {};           // cardId -> { quote, rows, editing, draft, ... }
   let sending = false;
   let priceData = null;       // 配件价格表缓存（/api/catalog）
   let pricePerms = null;      // 价格页权限标志（canEditPrice/canEditMachine/canEditTotal/canChat，功能权限表驱动）
@@ -241,6 +241,7 @@
       ioEdit = ioSaving = null;
     }
     WorkUI.reset();
+    suspendedQuote=null;
     closeModal();
     clearInterval(backupAlertTimer);
     aiInfo=null; aiSequence++; $('#ai-balance').hidden=true;
@@ -258,7 +259,7 @@
     if (expired) $('#login-err').textContent = '登录已失效，请重新登录';
   }
 
-  const MAIL_ENABLED = false;
+  const AUTO_MAIL_ENABLED = false;
   let aiInfo = null, aiSequence = 0;
   function balanceLabel(info) {
     if (!info.suffix) return '未配置密钥';
@@ -366,7 +367,7 @@
     clearInterval(backupAlertTimer);
     $('#ai-balance').onclick=()=>updateBalance();
     updateBalance();
-    if(MAIL_ENABLED && me.role==='admin'){checkBackupAlerts();backupAlertTimer=setInterval(checkBackupAlerts,60000);}
+    if(AUTO_MAIL_ENABLED && me.role==='admin'){checkBackupAlerts();backupAlertTimer=setInterval(checkBackupAlerts,60000);}
     $('#login-view').classList.add('hidden');
     $('#app-view').classList.remove('hidden');
     const who = $('#whoami');
@@ -381,7 +382,6 @@
     // 模拟登录按需求与正常页面完全一致：不显示任何横幅/提示；桌面端用左下角「退出模拟」返回 admin
     $('#btn-exit-imp').classList.toggle('hidden', !impToken);
     resetUserData();
-    if(MAIL_ENABLED && me.role==='admin'){restoreManual('/api/io-item','出入库');restoreManual('/api/payment-mail','款项统计');}
     // 清掉上一任用户留在内存里的页面数据（价格/库存/应收/历史），防止越权残留
     newChat();
     loadHistory(); // 历史报价体积大，按需求不参与并行预取（避免压力过大），仅在登录时正常加载
@@ -680,9 +680,8 @@
     const id = 'c' + (++cardSeq);
     const c = {
       id, quote,
-      manual: {},      // 缺项手动填价 {name:{price,qty}}
-      overrides: {},   // 改价（仅本次报价生效）{name: price}
-      editing: null,   // 正在改价的行 {name, value}
+      rows:(quote.items||[]).map(quoteLine),missing:[],editing:null,draft:null,
+      revision:0,saving:false,
       pre: null, tableWrap: null, totalEl: null,
       currentSimple: '', currentDetail: '',
     };
@@ -705,6 +704,9 @@
     const tabDetail = el('button', 'qc-tab active', '复杂版');
     tabs.appendChild(tabSimple);
     tabs.appendChild(tabDetail);
+    c.addButton=actionButton('添加配件','add','qc-add');
+    c.addButton.onclick=()=>startQuoteDraft(c,null);
+    tabs.appendChild(c.addButton);
     card.appendChild(tabs);
 
     const paneSimple = el('div', 'qc-pane hidden');
@@ -714,17 +716,18 @@
     const tableWrap = el('div');
     paneDetail.appendChild(tableWrap);
     if (quote.missing && quote.missing.length) {
-      paneDetail.appendChild(buildMissingSection(id, quote.missing));
+      paneDetail.appendChild(buildMissingSection(c, quote.missing));
     }
     card.appendChild(paneSimple);
     card.appendChild(paneDetail);
     c.pre = pre;
     c.tableWrap = tableWrap;
-    recomputeCard(id); // 渲染初始简洁版/复杂版（与后端格式一致）
+    recomputeCard(c,true,true);
 
     if (quote.checks && quote.checks.length) {
       const d = el('div', 'qc-checks');
-      d.appendChild(el('div', 'qc-sub', '✅ 规则自查'));
+      c.checkTitle=el('div','qc-sub','规则自查');
+      d.appendChild(c.checkTitle);
       quote.checks.forEach((c) => d.appendChild(el('div', 'qc-line', '· ' + c)));
       card.appendChild(d);
     }
@@ -739,19 +742,32 @@
     const bCopyS = el('button', 'qc-btn', '复制简洁版');
     const bCopyD = el('button', 'qc-btn', '复制复杂版');
     const bSave = actionButton('保存到历史', 'save', 'qc-btn primary');
-    bCopyS.onclick = () => copyText(c.currentSimple, bCopyS);
-    bCopyD.onclick = () => copyText(c.currentDetail, bCopyD);
-    bSave.onclick = () => saveCard(id, bSave);
+    c.saveButton=bSave;
+    function ready(){
+      c.editing?.commit();
+      if(c.draft){WorkUI.notice('请先确定或取消正在编辑的配件');return false;}
+      if(!c.rows.length){WorkUI.notice('请先添加配件');return false;}
+      if(c.missing.some(m=>m.price.validity.badInput||(!m.line&&m.price.value!==''))){
+        WorkUI.notice('请检查缺项的单价和数量');return false;
+      }
+      return true;
+    }
+    bCopyS.onclick=()=>{if(ready())copyText(c.currentSimple,bCopyS);};
+    bCopyD.onclick=()=>{if(ready())copyText(c.currentDetail,bCopyD);};
+    bSave.onclick=()=>{if(ready())saveCard(id,bSave);};
     foot.appendChild(bCopyS);
     foot.appendChild(bCopyD);
     foot.appendChild(bSave);
     card.appendChild(foot);
 
     tabSimple.onclick = () => {
+      if(c.draft){WorkUI.notice('请先确定或取消正在编辑的配件');return;}
+      c.addButton.classList.add('hidden');
       tabSimple.classList.add('active'); tabDetail.classList.remove('active');
       paneSimple.classList.remove('hidden'); paneDetail.classList.add('hidden');
     };
     tabDetail.onclick = () => {
+      c.addButton.classList.remove('hidden');
       tabDetail.classList.add('active'); tabSimple.classList.remove('active');
       paneDetail.classList.remove('hidden'); paneSimple.classList.add('hidden');
     };
@@ -790,453 +806,248 @@
     return tbl;
   }
 
-  function buildMissingSection(cardId, missing) {
-    const sec = el('div', 'qc-missing');
-    sec.appendChild(el('div', 'qc-sub warn', '⚠️ 缺项（知识库中无价格，填价后将计入简洁版、复杂版表格与合计）'));
-    missing.forEach((m) => {
-      const row = el('div', 'missing-row');
-      row.appendChild(el('span', 'm-name', m.name + (m.reason ? '（' + m.reason + '）' : '')));
-      const qty = el('input', 'm-input');
-      qty.type = 'number'; qty.min = '1'; qty.value = '1'; qty.title = '数量';
-      const price = el('input', 'm-input');
-      price.type = 'number'; price.min = '0'; price.placeholder = '单价'; price.title = '单价';
-      const update = () => updateManual(cardId, m.name, price.value, qty.value);
-      qty.oninput = update;
-      price.oninput = update;
-      row.appendChild(qty);
-      row.appendChild(price);
+  // 每行持有独立对象，名称只是显示内容。同名件和数字名称也有独立的位置和价格。
+  function quoteLine(item) {
+    const price=Number(item.price)||0;
+    return {...item,price,qty:Number(item.qty)||1,short:item.short||item.name};
+  }
+
+  const quoteAmount = value => Number(value.toPrecision(15));
+  function buildMissingSection(c, missing) {
+    const sec=el('div','qc-missing');
+    sec.appendChild(el('div','qc-sub warn','缺项 · 填写单价后计入本次报价'));
+    c.missing=missing.map(item=>{
+      const row=el('div','missing-row');
+      row.appendChild(el('span','m-name',item.name+(item.reason?'（'+item.reason+'）':'')));
+      const qty=el('input','m-input'),price=el('input','m-input');
+      qty.type=price.type='number';
+      qty.min='1';qty.value=String(Number(item.qty)||1);qty.title='数量';
+      price.min='0';price.step='any';price.title=price.placeholder='单价';
+      const entry={item,qty,price,line:null};
+      qty.oninput=price.oninput=()=>{
+        if(c.draft) return;
+        const n=qty.valueAsNumber,p=price.valueAsNumber;
+        if(!Number.isSafeInteger(n)||n<1||!Number.isFinite(p)||p<0){
+          if(entry.line){c.rows.splice(c.rows.indexOf(entry.line),1);entry.line=null;}
+        }else{
+          if(!entry.line){
+            entry.line=quoteLine({name:item.name,manual:true});
+            c.rows.push(entry.line);
+          }
+          Object.assign(entry.line,{qty:n,price:p});
+        }
+        recomputeCard(c);
+      };
+      row.append(qty,price);
       sec.appendChild(row);
+      return entry;
     });
     return sec;
   }
 
-  function updateManual(cardId, name, priceVal, qtyVal) {
-    const c = cards[cardId];
-    if (!c) return;
-    const price = Math.max(0, Number(priceVal) || 0);
-    const qty = Math.max(1, parseInt(qtyVal, 10) || 1);
-    if (price > 0) c.manual[name] = { price, qty };
-    else delete c.manual[name];
-    recomputeCard(cardId);
+  function validQuoteNumber(value,field){
+    const number=Number(value);
+    if(String(value).trim() && (field==='qty'?Number.isSafeInteger(number)&&number>0:Number.isFinite(number)&&number>=0))return true;
+    WorkUI.notice(field==='qty'?'数量请填写正整数':'单价请填写不小于 0 的数字');
+    return false;
   }
 
-  function manualEntries(c) {
-    return Object.keys(c.manual).map((name) => {
-      const m = c.manual[name];
-      return { name, note: '手动填价', price: m.price, qty: m.qty, subtotal: m.price * m.qty };
-    });
-  }
-
-  // 目录件按「本次改价」计算生效单价（知识库价格本身不变）
-  function effectiveItems(c) {
-    return (c.quote.items || []).map((i) => {
-      const overridden = c.overrides && c.overrides[i.name] !== undefined;
-      const price = overridden ? c.overrides[i.name] : i.price;
-      return Object.assign({}, i, { price, subtotal: price * i.qty, overridden });
-    });
-  }
-
-  function originalPrice(c, name) {
-    const it = (c.quote.items || []).find((i) => i.name === name);
-    return it ? it.price : null;
-  }
-
-  // 单价/数量就地编辑：点击单元格直接进入输入状态（Enter/失焦保存，Esc 取消），目录件与手动件都支持
-  function startEditCell(c, row, field) {
-    c.nameEditing = null;
-    c.editing = { name: row.name, field, value: field === 'qty' ? String(row.qty) : String(row.price) };
-    renderCardTable(c);
-  }
-
-  function confirmEditCell(c) {
-    if (!c.editing) return;
-    const e = c.editing;
-    c.editing = null; // 先清状态，防止 Enter 与失焦双重提交
-    const num = Number(String(e.value).trim());
-    const arr = c.quote.items || [];
-    const k = arr.findIndex((i) => i.name === e.name);
-    const isCatalog = k >= 0;
-    if (e.field === 'qty') {
-      const v = parseInt(e.value, 10);
-      if (!isFinite(v) || v < 1) { renderCardTable(c); return; } // 非法数量视为取消
-      if (isCatalog) arr[k].qty = v;
-      else if (c.manual[e.name]) c.manual[e.name].qty = v;
-    } else {
-      if (e.value === '' || !isFinite(num) || num < 0) { renderCardTable(c); return; } // 非法价格视为取消
-      if (isCatalog) {
-        const orig = originalPrice(c, e.name);
-        if (orig !== null && num === orig) delete c.overrides[e.name]; // 改回原价 = 取消改价
-        else c.overrides[e.name] = num; // 仅本次报价生效，不改知识库价格
-      } else if (c.manual[e.name]) {
-        c.manual[e.name].price = num;
+  // 失焦仅刷新当前行金额和汇总，保留下一个点击目标。取消按钮不触发失焦保存。
+  function startEditCell(c,row,field,cell,ops,subtotal){
+    if(c.draft){WorkUI.notice('请先确定或取消正在编辑的配件');return;}
+    if(c.editing)c.editing.commit();
+    if(!cell.isConnected)return;
+    const old=cell.firstChild,buttons=[...ops.childNodes];
+    const input=el('input','edit-input');
+    input.type='number';input.min=field==='qty'?'1':'0';
+    input.step=field==='qty'?'1':'any';
+    input.value=String(row[field]);
+    input.setAttribute('aria-label',field==='qty'?'数量':'单价');
+    const ok=el('button','btn-edit ok','确定'),cancel=el('button','btn-edit','取消');
+    const current={commit:()=>finish(true)};
+    c.editing=current;
+    function finish(save){
+      if(c.editing!==current)return;
+      c.editing=null;
+      if(save&&validQuoteNumber(input.value,field)&&Number(input.value)!==row[field]){
+        row[field]=Number(input.value);
+        if(field==='price')row.overridden=true;
+        old.textContent=field==='qty'?'×'+row.qty:fmt(row.price);
+        subtotal.textContent=fmt(quoteAmount(row.price*row.qty));
+        recomputeCard(c,false);
       }
+      cell.replaceChildren(old);ops.replaceChildren(...buttons);
     }
-    recomputeCard(c.id);
+    ok.onpointerdown=cancel.onpointerdown=e=>e.preventDefault();
+    ok.onclick=()=>finish(true);cancel.onclick=()=>finish(false);
+    input.onkeydown=e=>{
+      if(e.key==='Tab'){finish(true);return;}
+      if(e.key==='Enter'||e.key==='Escape'){e.preventDefault();finish(e.key==='Enter');}
+    };
+    input.onblur=e=>{if(!ops.contains(e.relatedTarget))finish(true);};
+    ops.onfocusout=e=>{if(c.editing===current&&!ops.contains(e.relatedTarget)&&e.relatedTarget!==input)finish(true);};
+    cell.replaceChildren(input);ops.replaceChildren(ok,cancel);
+    input.focus();input.select();
   }
 
-  function cancelEditCell(c) {
-    c.editing = null;
+  async function deleteCardRow(c,row) {
+    if(!await WorkUI.ask('删除配件','从本次报价中删除「'+row.name+'」？',{danger:true}))return;
+    const index=c.rows.indexOf(row);
+    if(index<0)return;
+    c.rows.splice(index,1);
+    for(const entry of c.missing)if(entry.line===row){
+      entry.line=null;entry.price.value='';entry.qty.value=String(entry.item.qty||1);
+    }
+    recomputeCard(c);
+  }
+
+  function startQuoteDraft(c,after,replace=false){
+    if(c.draft){c.tableWrap.querySelector('.fz-input')?.focus();return;}
+    c.editing?.commit();
+    c.draft={after,replace,name:replace?after.name:'',qty:replace?after.qty:1,price:replace?after.price:''};
     renderCardTable(c);
   }
-
-  // 报价卡里替换配件：点配件名 → 输入关键词模糊搜索目录 → 点选即替换（数量保留）
-  function pickSuggestion(c, oldName, s) {
-    const arr = c.quote.items || [];
-    const k = arr.findIndex((i) => i.name === oldName);
-    c.nameEditing = null;
-    if (k < 0) { renderCardTable(c); return; }
-    const qty = arr[k].qty;
-    arr[k] = {
-      name: s.name, short: s.name, category: s.category || 'other', qty,
-      price: s.price, note: s.note || '', subtotal: s.price * qty,
-    };
-    if (c.overrides) delete c.overrides[oldName]; // 换配件后旧改价不再适用
-    recomputeCard(c.id);
+  function stopQuoteDraft(c){
+    clearTimeout(c.draft?.timer);
+    c.draft=null;
+  }
+  function confirmQuoteDraft(c,pick){
+    const draft=c.draft;
+    if(!draft)return;
+    const name=String(pick?pick.name:draft.name).trim();
+    if(!name){WorkUI.notice('请填写配件名称');return;}
+    const price=pick?pick.price??0:draft.price===''?0:draft.price;
+    if(!validQuoteNumber(price,'price')||!validQuoteNumber(draft.qty,'qty'))return;
+    const index=c.rows.indexOf(draft.after);
+    if(draft.replace&&index<0)return;
+    if(draft.replace&&!pick&&name===draft.after.name){stopQuoteDraft(c);renderCardTable(c);return;}
+    const next=quoteLine({name,short:pick?.short||name,qty:draft.qty,price,manual:!pick,
+      category:pick?.category||'other',note:pick?.note||'',overridden:true});
+    if(draft.replace){
+      for(const entry of c.missing)if(entry.line===draft.after){
+        entry.line=null;entry.price.value='';
+      }
+      c.rows[index]=next;
+    }else c.rows.splice(index<0?c.rows.length:index+1,0,next);
+    stopQuoteDraft(c);
+    recomputeCard(c);
   }
 
-  // 报价卡里删除一行配件（目录件与手动填价行都可以删）
-  async function deleteCardRow(c, row) {
-    if (!await WorkUI.ask('删除配件', '从本次报价中删除「' + row.name + '」？', {danger:true})) return;
-    if (row.manual) {
-      delete c.manual[row.name];
-    } else {
-      c.quote.items = (c.quote.items || []).filter((i) => i.name !== row.name);
-      if (c.overrides) delete c.overrides[row.name];
-    }
-    recomputeCard(c.id);
-  }
-
-  // 复杂版表格（可改价）：每行带「改价/插入/删除」，仅影响本次报价
-  function buildEditableTable(c) {
-    const rows = effectiveItems(c).concat(manualEntries(c));
-    const total = rows.reduce((s, i) => s + (i.subtotal || 0), 0);
-    const tbl = el('table');
-    const thead = el('thead');
-    const trh = el('tr');
-    ['配件', '单价', '数量', '小计', '操作'].forEach((h, i) => {
-      const th = el('th', i >= 1 && i <= 3 ? 'num' : (i === 4 ? 'op-col' : ''), h);
-      trh.appendChild(th);
-    });
-    thead.appendChild(trh);
-    tbl.appendChild(thead);
-    const tbody = el('tbody');
-
-    // 「插入配件」输入行：点某行的「插入」后显示在该行下方（可搜目录，也可自定义名称手填价）
-    let addRowPlaced = false;
-    const appendAddRow = () => {
-      addRowPlaced = true;
-      const tr = el('tr', 'add-row');
-      const tdN = el('td');
-      const wrap = el('div', 'fz-wrap');
-      const inN = el('input', 'edit-input fz-input');
-      inN.type = 'text';
-      inN.placeholder = '配件名：可搜索目录，也可自定义';
-      inN.value = c.adding.name;
-      const list = el('div', 'fz-list hidden');
-      const renderList = () => {
-        list.innerHTML = '';
-        const sugs = c.adding.suggestions || [];
-        // 搜索不准时的两种出路：总表里有 → 浏览总表选一个；总表里没有 → 自定义加入
-        const addBtn = el('button', 'fz-add-custom', '➕ 把「' + (c.adding.name || '').trim() + '」按上方单价/数量加入本次报价');
-        addBtn.type = 'button';
-        addBtn.onmousedown = (e) => { e.preventDefault(); confirmAdd(c); };
-        const tpBtn = el('button', 'fz-add-custom', '📚 从总表中加入…（浏览总表全部配件）');
-        tpBtn.type = 'button';
-        tpBtn.onmousedown = (e) => { e.preventDefault(); openTotalPicker(c, 'add'); };
-        if (!sugs.length) {
-          if ((c.adding.name || '').trim()) {
-            list.classList.remove('hidden');
-            list.appendChild(el('div', 'fz-hint', '未匹配到目录配件：'));
-            list.appendChild(tpBtn);
-            list.appendChild(addBtn);
-          } else {
-            list.classList.add('hidden');
+  function quoteDraftInput(c){
+    const draft=c.draft;
+    const wrap=el('div','fz-wrap'),input=el('input','edit-input fz-input');
+    input.value=draft.name;input.placeholder='搜索目录或填写配件名';
+    const list=el('div','fz-list hidden');
+    const browse=el('button','fz-add-custom','从总表选择配件');
+    browse.onclick=()=>openTotalPicker(c);
+    wrap.append(input,list,browse);
+    input.oninput=()=>{
+      draft.name=input.value;
+      const query=draft.name.trim();
+      list.classList.add('hidden');
+      clearTimeout(draft.timer);
+      if(!query)return;
+      draft.timer=setTimeout(async()=>{
+        try{
+          const response=await api('GET','/api/catalog-search?machine='+encodeURIComponent(c.quote.machine)+'&q='+encodeURIComponent(query));
+          if(c.draft!==draft||!input.isConnected||draft.name.trim()!==query)return;
+          list.replaceChildren();
+          for(const item of response.items||[]){
+            const opt=el('button','fz-item',item.name);
+            opt.appendChild(el('span','fz-price','¥'+fmt(item.price)));
+            opt.onclick=()=>confirmQuoteDraft(c,item);
+            list.appendChild(opt);
           }
-          return;
+          if(!list.childElementCount)list.appendChild(el('div','fz-hint','未匹配到配件，点「确定」使用自定义名称'));
+        }catch{
+          if(c.draft!==draft||!input.isConnected||draft.name.trim()!==query)return;
+          list.replaceChildren(el('div','fz-hint','搜索暂不可用，仍可手动填写'));
         }
         list.classList.remove('hidden');
-        sugs.forEach((s) => {
-          const opt = el('div', 'fz-item', s.name);
-          opt.appendChild(el('span', 'fz-price', '¥' + fmt(s.price)));
-          opt.onmousedown = (e) => { e.preventDefault(); pickAddSuggestion(c, s); };
-          list.appendChild(opt);
-        });
-        if ((c.adding.name || '').trim()) {
-          list.appendChild(tpBtn);
-          list.appendChild(addBtn);
-        }
-      };
-      inN.oninput = () => {
-        c.adding.name = inN.value;
-        c.adding.picked = null;
-        if (c.adding.timer) clearTimeout(c.adding.timer);
-        c.adding.timer = setTimeout(async () => {
-          try {
-            const r = await api('GET', '/api/catalog-search?machine=' +
-              encodeURIComponent(c.quote.machine) + '&q=' + encodeURIComponent(c.adding.name));
-            c.adding.suggestions = r.items || [];
-          } catch (e) { c.adding.suggestions = []; }
-          renderList();
-        }, 200);
-      };
-      inN.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); confirmAdd(c); } };
-      wrap.appendChild(inN);
-      wrap.appendChild(list);
-      tdN.appendChild(wrap);
-      tr.appendChild(tdN);
-
-      const tdP = el('td', 'num');
-      const inP = el('input', 'edit-input');
-      inP.type = 'number';
-      inP.min = '0';
-      inP.placeholder = '单价';
-      inP.value = c.adding.price;
-      inP.oninput = () => { c.adding.price = inP.value; c.adding.picked = null; };
-      tdP.appendChild(inP);
-      tr.appendChild(tdP);
-
-      const tdQ = el('td', 'num');
-      const inQ = el('input', 'edit-input');
-      inQ.type = 'number';
-      inQ.min = '1';
-      inQ.value = String(c.adding.qty || 1);
-      inQ.oninput = () => { c.adding.qty = inQ.value; };
-      tdQ.appendChild(inQ);
-      tr.appendChild(tdQ);
-
-      tr.appendChild(el('td', 'num', ''));
-      const tdO = el('td', 'op-col');
-      const ok = el('button', 'btn-edit ok', '确定');
-      ok.onclick = () => confirmAdd(c);
-      const cancel = el('button', 'btn-edit', '取消');
-      cancel.onclick = () => { c.adding = null; renderCardTable(c); };
-      tdO.appendChild(ok);
-      tdO.appendChild(document.createTextNode(' '));
-      tdO.appendChild(cancel);
-      tr.appendChild(tdO);
-      tbody.appendChild(tr);
-      setTimeout(() => { inN.focus(); }, 0);
+      },200);
     };
-
-    rows.forEach((row) => {
-      const tr = el('tr');
-
-      // 配件名列：点击可改（模糊搜索目录后点选替换），手动填价行不可改
-      const tdName = el('td', 'qc-name-cell');
-      const editingName = !!(c.nameEditing && c.nameEditing.oldName === row.name && !row.manual);
-      if (editingName) {
-        const wrap = el('div', 'fz-wrap');
-        const input = el('input', 'edit-input fz-input');
-        input.type = 'text';
-        input.value = c.nameEditing.value;
-        const list = el('div', 'fz-list hidden');
-        const renderList = () => {
-          list.innerHTML = '';
-          const sugs = c.nameEditing.suggestions || [];
-          // 搜索不准时的两种出路：总表里有 → 浏览总表选一个替换；总表里没有 → 自定义替换
-          const addBtn = el('button', 'fz-add-custom', '➕ 用「' + (c.nameEditing.value || '').trim() + '」替换该配件（保留数量与改价）');
-          addBtn.type = 'button';
-          addBtn.onmousedown = (e) => { e.preventDefault(); commitCustomName(c, row.name, c.nameEditing.value); };
-          const tpBtn = el('button', 'fz-add-custom', '📚 从总表中选择替换…（浏览总表全部配件）');
-          tpBtn.type = 'button';
-          tpBtn.onmousedown = (e) => { e.preventDefault(); openTotalPicker(c, 'rename', row.name); };
-          if (!sugs.length) {
-            // 没有匹配：显示提示（按 Enter 保存自定义），不隐藏下拉
-            if ((c.nameEditing.value || '').trim()) {
-              list.classList.remove('hidden');
-              list.appendChild(el('div', 'fz-hint', '未匹配到目录配件：'));
-              list.appendChild(tpBtn);
-              list.appendChild(addBtn);
-            } else {
-              list.classList.add('hidden');
-            }
-            return;
-          }
-          list.classList.remove('hidden');
-          sugs.forEach((s) => {
-            const opt = el('div', 'fz-item', s.name);
-            opt.appendChild(el('span', 'fz-price', '¥' + fmt(s.price)));
-            opt.onmousedown = (e) => { e.preventDefault(); pickSuggestion(c, row.name, s); };
-            list.appendChild(opt);
-          });
-          if ((c.nameEditing.value || '').trim()) {
-            list.appendChild(tpBtn);
-            list.appendChild(addBtn);
-          }
-        };
-        input.oninput = () => {
-          c.nameEditing.value = input.value;
-          if (c.nameEditing.timer) clearTimeout(c.nameEditing.timer);
-          c.nameEditing.timer = setTimeout(async () => {
-            try {
-              const r = await api('GET', '/api/catalog-search?machine=' +
-                encodeURIComponent(c.quote.machine) + '&q=' + encodeURIComponent(c.nameEditing.value));
-              c.nameEditing.suggestions = r.items || [];
-            } catch (e) { c.nameEditing.suggestions = []; }
-            renderList();
-          }, 200);
-        };
-        input.onkeydown = (e) => {
-          if (e.key === 'Enter') {
-            // 模糊匹配不到也允许保存：按 Enter 即用输入内容作为自定义配件名
-            e.preventDefault();
-            commitCustomName(c, row.name, input.value);
-          }
-          if (e.key === 'Escape') { e.preventDefault(); c.nameEditing = null; renderCardTable(c); }
-        };
-        wrap.appendChild(input);
-        wrap.appendChild(list);
-        tdName.appendChild(wrap);
-        setTimeout(() => { input.focus(); input.select(); }, 0);
-        renderList();
-      } else {
-        const nameSpan = el('span', row.manual ? '' : 'qc-name-editable', row.name);
-        if (!row.manual) {
-          nameSpan.title = '点击修改配件（输入关键词模糊搜索目录）';
-          nameSpan.onclick = () => {
-            c.nameEditing = { oldName: row.name, value: row.name, suggestions: [], timer: null };
-            renderCardTable(c);
-          };
-        }
-        tdName.appendChild(nameSpan);
-      }
-      tr.appendChild(tdName);
-
-      const tdPrice = el('td', 'num');
-      const isEditing = !!(c.editing && c.editing.name === row.name);
-      if (isEditing && c.editing.field === 'price') {
-        const input = el('input', 'edit-input');
-        input.type = 'number';
-        input.min = '0';
-        input.value = c.editing.value;
-        input.oninput = () => { c.editing.value = input.value; };
-        input.onkeydown = (e) => {
-          if (e.key === 'Enter') { e.preventDefault(); confirmEditCell(c); }
-          if (e.key === 'Escape') { e.preventDefault(); cancelEditCell(c); }
-        };
-        input.onblur = () => confirmEditCell(c);
-        tdPrice.appendChild(input);
-        setTimeout(() => { input.focus(); input.select(); }, 0);
-      } else {
-        const pSpan = el('span', 'cell-edit', fmt(row.price));
-        pSpan.title = '点击修改单价（仅本次报价生效）';
-        pSpan.onclick = () => startEditCell(c, row, 'price');
-        tdPrice.appendChild(pSpan);
-      }
-      tr.appendChild(tdPrice);
-
-      const tdQty = el('td', 'num');
-      if (isEditing && c.editing.field === 'qty') {
-        const input = el('input', 'edit-input');
-        input.type = 'number';
-        input.min = '1';
-        input.value = c.editing.value;
-        input.oninput = () => { c.editing.value = input.value; };
-        input.onkeydown = (e) => {
-          if (e.key === 'Enter') { e.preventDefault(); confirmEditCell(c); }
-          if (e.key === 'Escape') { e.preventDefault(); cancelEditCell(c); }
-        };
-        input.onblur = () => confirmEditCell(c);
-        tdQty.appendChild(input);
-        setTimeout(() => { input.focus(); input.select(); }, 0);
-      } else {
-        const qSpan = el('span', 'cell-edit', '×' + row.qty);
-        qSpan.title = '点击修改数量';
-        qSpan.onclick = () => startEditCell(c, row, 'qty');
-        tdQty.appendChild(qSpan);
-      }
-      tr.appendChild(tdQty);
-
-      tr.appendChild(el('td', 'num', fmt(row.subtotal)));
-
-      const tdOp = el('td', 'op-col');
-      if (editingName) {
-        const cancel = el('button', 'btn-edit', '取消');
-        cancel.onclick = () => { c.nameEditing = null; renderCardTable(c); };
-        tdOp.appendChild(cancel);
-      } else if (isEditing) {
-        const ok = el('button', 'btn-edit ok', '确定');
-        ok.onclick = () => confirmEditCell(c);
-        const cancel = el('button', 'btn-edit', '取消');
-        cancel.onclick = () => cancelEditCell(c);
-        tdOp.appendChild(ok);
-        tdOp.appendChild(document.createTextNode(' '));
-        tdOp.appendChild(cancel);
-      } else if (!row.manual) {
-        const ins = el('button', 'btn-edit', '插入');
-        ins.title = '在这行下面插入一个新配件';
-        ins.onclick = () => {
-          c.adding = { name: '', qty: 1, price: '', picked: null, suggestions: [], timer: null, after: row.name };
-          renderCardTable(c);
-        };
-        const del = el('button', 'btn-edit danger', '删除');
-        del.onclick = () => deleteCardRow(c, row);
-        tdOp.appendChild(ins);
-        tdOp.appendChild(document.createTextNode(' '));
-        tdOp.appendChild(del);
-      } else {
-        const ins = el('button', 'btn-edit', '插入');
-        ins.title = '在这行下面插入一个新配件';
-        ins.onclick = () => {
-          c.adding = { name: '', qty: 1, price: '', picked: null, suggestions: [], timer: null, after: row.name };
-          renderCardTable(c);
-        };
-        const del = el('button', 'btn-edit danger', '删除');
-        del.onclick = () => deleteCardRow(c, row);
-        tdOp.appendChild(el('span', 'op-hint', '手动 '));
-        tdOp.appendChild(ins);
-        tdOp.appendChild(document.createTextNode(' '));
-        tdOp.appendChild(del);
-      }
-      tr.appendChild(tdOp);
-      tbody.appendChild(tr);
-      // 行级插入：在点击「插入」的那行下面显示输入行
-      if (c.adding && c.adding.after === row.name) appendAddRow();
-    });
-    if (c.adding && !addRowPlaced) appendAddRow(); // 兜底：引用行不存在时显示在末尾
-
-    // 合计金额行：所有配件之下
-    const trT = el('tr', 'qc-total-row');
-    const tdT = el('td', 'qc-total-label', '合计金额');
-    tdT.colSpan = 3;
-    trT.appendChild(tdT);
-    trT.appendChild(el('td', 'num qc-total-num', '¥' + fmt(total)));
-    trT.appendChild(el('td', ''));
-    tbody.appendChild(trT);
-
-    tbl.appendChild(tbody);
-    return tbl;
+    requestAnimationFrame(()=>{if(input.isConnected){input.focus();input.select();}});
+    return wrap;
   }
 
-  // 把某行改名保存为自定义配件（目录里没有也能存）：转为手动填价行，价格沿用当前价
-  function commitCustomName(c, oldName, rawName) {
-    const newName = String(rawName || '').trim();
-    if (!newName || newName === oldName) { c.nameEditing = null; renderCardTable(c); return; }
-    const arr = c.quote.items || [];
-    const k = arr.findIndex((i) => i.name === oldName);
-    if (k >= 0) {
-      const it = arr[k];
-      const price = (c.overrides && c.overrides[oldName] !== undefined) ? c.overrides[oldName] : it.price;
-      arr.splice(k, 1);
-      if (c.overrides) delete c.overrides[oldName];
-      c.manual[newName] = { qty: it.qty, price };
+  function buildEditableTable(c){
+    const table=el('table','qc-table'),head=el('thead'),titles=el('tr'),body=el('tbody');
+    ['配件','单价','数量','小计','操作'].forEach((title,i)=>titles.appendChild(el('th',i===4?'op-col':i?'num':'',title)));
+    head.appendChild(titles);table.append(head,body);
+    const draft=c.draft;
+    function editor(tr,ops){
+      const ok=el('button','btn-edit ok','确定'),cancel=el('button','btn-edit','取消');
+      ok.onclick=()=>confirmQuoteDraft(c);
+      cancel.onclick=()=>{stopQuoteDraft(c);renderCardTable(c);};
+      ops.append(ok,cancel);
+      tr.onkeydown=e=>{
+        if(e.isComposing||e.keyCode===229||e.target.tagName==='BUTTON')return;
+        if(e.key==='Enter'||e.key==='Escape'){e.preventDefault();(e.key==='Enter'?ok:cancel).click();}
+      };
     }
-    c.nameEditing = null;
-    recomputeCard(c.id);
+    function addRow(){
+      const tr=el('tr','add-row'),name=el('td','qc-name-cell'),sum=el('td','num','—'),ops=el('td','op-col');
+      name.appendChild(quoteDraftInput(c));tr.appendChild(name);
+      for(const field of ['price','qty']){
+        const cell=el('td','num'),input=el('input','edit-input');
+        input.type='number';input.value=draft[field];input.min=field==='price'?'0':'1';
+        input.step=field==='price'?'any':'1';input.placeholder=field==='price'?'单价':'数量';
+        input.setAttribute('aria-label',input.placeholder);
+        input.oninput=()=>{
+          draft[field]=input.validity.badInput?'invalid':input.value;
+          const value=draft.price*draft.qty;
+          sum.textContent=Number.isFinite(value)&&draft.price!==''&&draft.qty>0?fmt(quoteAmount(value)):'—';
+        };
+        cell.appendChild(input);tr.appendChild(cell);
+      }
+      tr.append(sum,ops);editor(tr,ops);body.appendChild(tr);
+    }
+    for(const row of c.rows){
+      const tr=el('tr'),name=el('td','qc-name-cell'),ops=el('td','op-col');
+      const sum=el('td','num',fmt(quoteAmount(row.price*row.qty)));
+      const renaming=draft?.replace&&draft.after===row;
+      if(renaming)name.appendChild(quoteDraftInput(c));
+      else{
+        const text=el('span','qc-name-editable',row.name);
+        text.title='点击修改名称或替换配件';
+        text.onclick=()=>startQuoteDraft(c,row,true);
+        name.appendChild(text);
+        if(row.manual)name.appendChild(el('span','qc-manual','手动'));
+      }
+      tr.appendChild(name);
+      for(const field of ['price','qty']){
+        const cell=el('td','num'),value=el('span','cell-edit',field==='qty'?'×'+row.qty:fmt(row.price));
+        value.title=field==='price'?'点击修改本次单价':'点击修改数量';
+        value.onclick=()=>startEditCell(c,row,field,cell,ops,sum);
+        cell.appendChild(value);tr.appendChild(cell);
+      }
+      if(renaming)editor(tr,ops);
+      else{
+        const insert=actionButton('插入','add','btn-edit');
+        insert.title='在此行下方插入配件';
+        insert.onclick=()=>startQuoteDraft(c,row);
+        const del=actionButton('删除','remove','btn-edit danger');
+        del.onclick=()=>deleteCardRow(c,row);
+        insert.disabled=del.disabled=!!draft;
+        ops.append(insert,del);
+      }
+      tr.append(sum,ops);body.appendChild(tr);
+      if(draft&&!draft.replace&&draft.after===row)addRow();
+    }
+    if(draft&&!draft.after)addRow();
+    const tr=el('tr','qc-total-row'),label=el('td','qc-total-label','合计金额');
+    label.colSpan=3;
+    tr.append(label,el('td','num qc-total-num','¥'+fmt(c.total)),el('td',''));
+    body.appendChild(tr);
+    return table;
   }
 
-  // 补配件：点选目录建议 → 按目录价加入；自定义名 → 按手填价加入
-  function pickAddSuggestion(c, s) {
-    c.adding.name = s.name;
-    c.adding.price = String(s.price != null ? s.price : '');
-    c.adding.picked = s;
-    confirmAdd(c);
-  }
-
-  // 从总表选择配件加入本次报价（搜索不准但总表里有时用）：mode 'add'=新增一行 / 'rename'=替换某行
-  async function openTotalPicker(c, mode, oldName) {
-    if (!priceTotal || !priceTotal.length) await loadPriceData(); // 报价页可能还没加载过目录
-    openModal('从总表选择配件');
+  async function openTotalPicker(c){
+    const draft=c.draft;
+    if(!priceTotal||!priceTotal.length)await loadPriceData();
+    if(!draft||draft!==c.draft||!c.tableWrap.isConnected)return;
+    const mode=draft.replace?'rename':'add';
+    quoteModal(c,'从总表选择配件');
     const body = $('#modal-body');
     body.appendChild(el('div', 'modal-hint',
       mode === 'add'
@@ -1251,10 +1062,10 @@
     const renderL = () => {
       listBox.innerHTML = '';
       const kw = inQ.value.trim().toLowerCase();
-      const rows = priceTotal.filter((t) => !kw ||
+      const rows = (priceTotal||[]).filter((t) => !kw ||
         ((t.name + ' ' + (t.short || '') + ' ' + (t.note || '')).toLowerCase().includes(kw)));
       if (!rows.length) {
-        listBox.appendChild(el('div', 'modal-hint', '总表中没有匹配的配件——关闭本窗，用下拉里的「把输入内容加入本次报价」自定义。'));
+        listBox.appendChild(el('div', 'modal-hint', '未找到匹配配件，关闭后可以自定义名称和价格。'));
         return;
       }
       const groups = [];
@@ -1271,7 +1082,7 @@
         list.forEach((t) => {
           const r = el('div', 'imp-row total-pick-row');
           const lab = el('label', '', t.name);
-          lab.onmousedown = (e) => { e.preventDefault(); pickTotal(c, mode, oldName, t); };
+          r.onclick=()=>{closeModal();if(c.draft===draft)confirmQuoteDraft(c,t);};
           r.appendChild(lab);
           r.appendChild(el('span', 'fz-price', t.price === null || t.price === undefined ? '—' : '¥' + fmt(t.price)));
           listBox.appendChild(r);
@@ -1283,89 +1094,52 @@
     setTimeout(() => { inQ.focus(); }, 0);
   }
 
-  function pickTotal(c, mode, oldName, t) {
-    closeModal();
-    const s = { name: t.name, category: t.category || 'other', price: t.price == null ? 0 : t.price, note: t.note || '' };
-    if (mode === 'add') {
-      c.adding = c.adding || { name: '', qty: 1, price: '', picked: null, suggestions: [], timer: null, after: null };
-      pickAddSuggestion(c, s); // 按总表价加入本次报价（数量沿用输入行的数量）
-    } else {
-      pickSuggestion(c, oldName, s); // 替换该配件（保留数量）
+  function renderCardTable(c){
+    c.tableWrap.replaceChildren(buildEditableTable(c));
+    for(const entry of c.missing)entry.qty.disabled=entry.price.disabled=!!c.draft;
+    c.addButton.disabled=!!c.draft;
+  }
+  function recomputeCard(c,render=true,initial=false){
+    for(const m of c.missing)if(m.line){
+      if(Number(m.price.value)!==m.line.price)m.price.value=String(m.line.price);
+      if(Number(m.qty.value)!==m.line.qty)m.qty.value=String(m.line.qty);
+    }
+    c.total=quoteAmount(c.rows.reduce((sum,row)=>sum+quoteAmount(row.price*row.qty),0));
+    const text=c.rows.map(i=>i.short+(i.qty>1?'×'+i.qty:'')).join(' ')||'（无配件）';
+    c.pre.textContent=c.currentSimple=text+'\n总价：'+c.total;
+    const lines=c.rows.map(i=>[i.name,i.price,i.qty,quoteAmount(i.price*i.qty)].join('\t'));
+    c.currentDetail=['配件\t单价\t数量\t小计',...lines,'合计金额\t\t\t'+c.total].join('\n');
+    c.totalEl.textContent='合计：¥ '+fmt(c.total);
+    if(render)renderCardTable(c);
+    else c.tableWrap.querySelector('.qc-total-num').textContent='¥'+fmt(c.total);
+    if(!initial){
+      c.revision++;
+      if(c.checkTitle)c.checkTitle.textContent='生成时的规则自查 · 修改后请重新核对配置';
+      if(!c.saving){c.saveButton.disabled=false;c.saveButton.lastChild.nodeValue='保存到历史';}
     }
   }
 
-  function confirmAdd(c) {
-    const name = String(c.adding.name || '').trim();
-    if (!name) { WorkUI.notice('请填写配件名（可搜索目录或自定义）'); return; }
-    const qty = Math.max(1, parseInt(c.adding.qty, 10) || 1);
-    const after = c.adding.after || null;
-    if (c.adding.picked && c.adding.picked.name === name) {
-      const s = c.adding.picked;
-      const newItem = { name: s.name, short: s.name, category: s.category || 'other', qty, price: s.price, note: s.note || '' };
-      c.quote.items = c.quote.items || [];
-      // 插在引用行（目录件）的下面
-      const k = after ? c.quote.items.findIndex((i) => i.name === after) : -1;
-      if (k >= 0) c.quote.items.splice(k + 1, 0, newItem);
-      else c.quote.items.push(newItem);
-    } else {
-      const entry = { qty, price: Math.max(0, Number(c.adding.price) || 0) };
-      if (after && c.manual[after]) {
-        // 引用行是手动件：保持手动件之间的先后顺序，插在它后面
-        const next = {};
-        Object.keys(c.manual).forEach((k) => {
-          next[k] = c.manual[k];
-          if (k === after) next[name] = entry;
-        });
-        c.manual = next;
-      } else {
-        c.manual[name] = entry; // 手动件统一显示在目录件之后
-      }
+  // 从历史副本中打开子弹窗，关闭后恢复原编辑状态和滚动位置。
+  let suspendedQuote=null;
+  function quoteModal(c,title){
+    const body=$('#modal-body');
+    if(body.contains(c.tableWrap)){
+      const children=[...body.childNodes],heading=[...$('#modal-title').childNodes],scroll=body.scrollTop;
+      suspendedQuote=()=>{
+        body.replaceChildren(...children);
+        $('#modal-title').replaceChildren(...heading);
+        $('#modal-box').classList.add('modal-wide');
+        body.scrollTop=scroll;
+      };
     }
-    c.adding = null;
-    recomputeCard(c.id);
-  }
-
-  function renderCardTable(c) {
-    if (!c.tableWrap) return;
-    c.tableWrap.innerHTML = '';
-    c.tableWrap.appendChild(buildEditableTable(c));
-  }
-
-  // 缺项填价/改价后：重算合计，并同步进简洁版文字与复杂版表格
-  function recomputeCard(cardId) {
-    const c = cards[cardId];
-    if (!c) return;
-    const manual = manualEntries(c);
-    const items = effectiveItems(c);
-    let total = 0;
-    items.forEach((i) => (total += i.subtotal));
-    manual.forEach((m) => (total += m.subtotal));
-
-    // 简洁版：目录件用简称，缺项用名称，空格分隔 + 总价行
-    const parts = items.map((i) => (i.qty > 1 ? i.short + '×' + i.qty : i.short));
-    manual.forEach((m) => parts.push(m.qty > 1 ? m.name + '×' + m.qty : m.name));
-    c.currentSimple = parts.join(' ') + '\n总价：' + total;
-    if (c.pre) c.pre.textContent = c.currentSimple;
-
-    // 复杂版表格（含改价与缺项行）
-    renderCardTable(c);
-
-    // 复杂版复制用 TSV（制表符分隔，粘贴进 Excel/WPS 自动分列成表格），不含备注列
-    const tsv = ['配件\t单价\t数量\t小计'];
-    items.forEach((i) => tsv.push(i.name + '\t' + i.price + '\t' + i.qty + '\t' + i.subtotal));
-    manual.forEach((m) => tsv.push(m.name + '\t' + m.price + '\t' + m.qty + '\t' + m.subtotal));
-    // 合计金额占位空列，让金额与小计列对齐
-    tsv.push('合计金额\t\t\t' + total);
-    c.currentDetail = tsv.join('\n');
-
-    if (c.totalEl) c.totalEl.textContent = '合计：¥ ' + fmt(total);
+    openModal(title);
   }
 
   // 保存报价：先问一句「这份报价给谁」，便于历史记录按客户查找
   function saveCard(cardId, btn) {
     const c = cards[cardId];
     if (!c) return;
-    openModal('保存报价到历史');
+    quoteModal(c,'保存报价到历史');
     const body = $('#modal-body');
     body.appendChild(el('div', 'modal-hint', '记录这份报价是给谁的（客户/单位名称），便于以后按客户查找；可留空。'));
     const row = el('div', 'form-row item-field');
@@ -1386,6 +1160,8 @@
     cancel.onclick = closeModal;
     ok.onclick = async () => {
       const clientName = inClient.value.trim();
+      const revision=c.revision;
+      c.saving=true;
       closeModal();
       btn.disabled = true;
       btn.lastChild.nodeValue = '保存中…';
@@ -1396,31 +1172,25 @@
           machine: c.quote.machine,
           machineVariant: c.quote.machineVariant,
           items: collectCardItems(c),
-          missing: c.quote.missing || [],
+          missing:c.missing.filter(m=>!m.line).map(m=>m.item),
         });
-        btn.lastChild.nodeValue = '已保存 ✓';
+        btn.disabled=revision===c.revision;
+        btn.lastChild.nodeValue=btn.disabled?'已保存 ✓':'保存到历史';
         loadHistory();
       } catch (e) {
         WorkUI.notice('保存失败：' + e.message);
         btn.disabled = false;
         btn.lastChild.nodeValue = '保存到历史';
-      }
+      }finally{c.saving=false;}
     };
     setTimeout(() => { inClient.focus(); }, 0);
   }
 
   // 收集本次报价的配件（目录件 + 手动件），供服务端按生效价重渲染
-  function collectCardItems(c) {
-    const items = effectiveItems(c).map((i) => {
-      const o = { name: i.name, qty: i.qty };
-      if (i.overridden) { o.price = i.price; o.override = true; } // 改价仅本次生效，随本次报价入库
-      return o;
-    });
-    Object.keys(c.manual).forEach((name) => {
-      const m = c.manual[name];
-      items.push({ name, qty: m.qty, price: m.price });
-    });
-    return items;
+  function collectCardItems(c){
+    // 始终提交显示价，历史副本、总表件与同名自定义件均按这次的报价保存。
+    return c.rows.map(i=>({name:i.name,short:i.short,qty:i.qty,price:i.price,
+      manual:!!i.manual,override:!!(i.overridden||i.manual||c.quote.fromHistory)}));
   }
 
   // ---------- 历史 ----------
@@ -3076,7 +2846,7 @@
     }
     for(const button of document.querySelectorAll('[data-backup-key]')){
       const job=manualJobs.get(button.dataset.backupKey);
-      button.disabled=!!job&&!job.done;
+      button.disabled=button.dataset.saving==='true'||(!!job&&!job.done);
     }
     for(const node of document.querySelectorAll('[data-backup-status]')){
       const job=manualJobs.get(node.dataset.backupStatus);
@@ -3090,6 +2860,7 @@
   function followManual(key,label,task,account){
     if(account!==me)return;
     const job={label,account};manualJobs.set(key,job);
+    let errors=0;
     const update=async t=>{
       if(me!==account||manualJobs.get(key)!==job)return;
       if(!t||t.id!==task.id)return finishManual(key,job,'任务已变更，请重新查看设置');
@@ -3099,9 +2870,9 @@
       renderManualJobs();
       job.timer=setTimeout(async()=>{
         if(me!==account||manualJobs.get(key)!==job)return;
-        try{await update((await api('POST',key,{action:'mail-status'})).task);}
-        catch{if(me===account&&manualJobs.get(key)===job){update(t);job.message='正在重新查询备份状态';renderManualJobs();}}
-      },6000);
+        try{const state=await api('POST',key,{action:'mail-status'});errors=0;await update(state.task);}
+        catch{if(++errors>=3)return finishManual(key,job,'状态查询中断，请重新打开设置核对结果');if(me===account&&manualJobs.get(key)===job){update(t);job.message='正在重新查询备份状态';renderManualJobs();}}
+      },t.next>Date.now()?Math.min(t.next-Date.now()+500,61000):8000);
     };
     update(task);
   }
@@ -3109,7 +2880,7 @@
     const account=me;
     try{
       const {task}=await api('POST',key,{action:'mail-status'});
-      if(me!==account||!task||manualJobs.has(key))return;
+      if(me!==account||!task||(manualJobs.has(key)&&!manualJobs.get(key).done))return;
       if(['queued','running'].includes(task.status))followManual(key,label,task,account);
       else for(const node of document.querySelectorAll('[data-backup-status]')){
         if(node.dataset.backupStatus===key)node.textContent='上次手动备份 · '+new Date(task.updated||task.created).toLocaleString('zh-CN')+' · '+(task.status==='sent'?'发送成功':task.reason);
@@ -3374,157 +3145,142 @@
 
       if (!impToken && me?.role==='admin') {
         const panel = mkCollapse('DeepSeek API 密钥与余额',false,'key');
-        panel.head.classList.add('settings-last');
         panel.sec.classList.add('settings-ai');
         body.append(panel.head,panel.sec);
         renderAiSettings(panel.sec);
       }
-      if (!MAIL_ENABLED) return;
-      // 两套邮件设置独立保存和发送，各自的 SMTP、收件地址、时间、模板互不影响。
+      if (impToken || me?.role!=='admin') return;
+      // 管理员展开时才获取配置，两个手动备份互不影响。
       for (const mail of [
-        {label:'出入库',endpoint:'/api/io-item',body:'出入库 Excel 已自动备份（原格式，居中排版）。\n备份时间：{date} {time}\n附件共 {count} 个。'},
-        {label:'款项统计',endpoint:'/api/payment-mail',body:'款项统计 Excel 已自动备份（含明细及按经手人汇总）。\n备份时间：{date} {time}\n附件共 {count} 个。'},
+        {label:'出入库',endpoint:'/api/io-item',body:'出入库 Excel 已备份（原格式，居中排版）。\n备份时间：{date} {time}\n附件共 {count} 个。'},
+        {label:'款项统计',endpoint:'/api/payment-mail',body:'款项统计 Excel 已备份（含明细及按经手人汇总）。\n备份时间：{date} {time}\n附件共 {count} 个。'},
       ]) {
-      const mailTop = mkCollapse(mail.label + '邮件备份', false);
-      body.appendChild(mailTop.head);
-      body.appendChild(mailTop.sec);
-      const secMail = mailTop.sec;
-      (async () => {
-        let cfg = { enabled: false, host: 'smtp.163.com', port: 465, user: '', to: '', dailyTime: '20:00', hasPass: false };
-        try {
-          const r = await api('POST', mail.endpoint, { action: 'mail-get' });
-          cfg = Object.assign(cfg, r.cfg || {});
-          secMail.innerHTML = '';
-          const mkField = (label, val, ph, type) => {
-            const row = el('div', 'io-mail-row');
-            row.appendChild(el('span', 'io-mail-label', label));
-            const inp = el('input', 'edit-input');
-            inp.type = type || 'text';
-            inp.value = val;
-            inp.placeholder = ph || '';
-            row.appendChild(inp);
-            secMail.appendChild(row);
-            return inp;
-          };
-          const cbRow = el('div', 'io-mail-row');
-          const cbEn = el('input');
-          cbEn.type = 'checkbox';
-          cbEn.checked = !!cfg.enabled;
-          cbRow.appendChild(cbEn);
-          cbRow.appendChild(el('span', '', '每天自动备份' + mail.label + '（由服务器执行）'));
-          secMail.appendChild(cbRow);
-          const fHost = mkField('SMTP 服务器', cfg.host, 'smtp.163.com');
-          const fPort = mkField('端口', String(cfg.port), '465（SSL）');
-          const fUser = mkField('发件邮箱', cfg.user, 'you@163.com');
-          const fPass = mkField('SMTP 授权码', '', cfg.hasPass ? '已保存（留空=不修改）' : '邮箱设置里开启SMTP后生成的授权码', 'password');
-          const fTo = mkField('收件邮箱（多个用逗号分隔）', cfg.to, 'a@163.com, b@163.com');
-          // 每天发送时间：滑块选择（半小时一档：00:00–23:30），比手输直观
-          const timeRow = el('div', 'io-mail-row');
-          timeRow.appendChild(el('span', 'io-mail-label', '每天发送时间'));
-          const timeVal = el('span', 'io-mail-time-val', cfg.dailyTime || '20:00');
-          const toMin = (s) => { const m = String(s || '20:00').match(/^(\d{1,2}):(\d{2})$/); return m ? Number(m[1]) * 2 + (Number(m[2]) >= 30 ? 1 : 0) : 40; };
-          const fromMin = (v) => String(Math.floor(v / 2)).padStart(2, '0') + ':' + (v % 2 ? '30' : '00');
-          const slider = el('input', 'io-mail-slider');
-          slider.type = 'range';
-          slider.min = '0';
-          slider.max = '47';
-          slider.step = '1';
-          slider.value = String(toMin(cfg.dailyTime));
-          slider.oninput = () => { timeVal.textContent = fromMin(Number(slider.value)); };
-          timeRow.appendChild(slider);
-          timeRow.appendChild(timeVal);
-          secMail.appendChild(timeRow);
-          // 邮件主题/正文模板：{date}=年月日（主题必含）{time}=时分 {count}=附件数 {serials}=序列号列表
-          const defaultSubject = '[报价系统] ' + mail.label + '备份 {date}';
-          const fSubject = mkField('邮件主题（含 {date}）', cfg.subject || defaultSubject, defaultSubject);
-          const bodyRow = el('div', 'io-mail-row');
-          bodyRow.appendChild(el('span', 'io-mail-label', '邮件正文'));
-          const fBody = document.createElement('textarea');
-          fBody.className = 'edit-input io-mail-body';
-          fBody.rows = 4;
-          fBody.value = cfg.body || mail.body;
-          bodyRow.appendChild(fBody);
-          secMail.appendChild(bodyRow);
-          secMail.appendChild(el('div', 'modal-hint', '主题/正文可用占位符：{date}=年月日、{time}=时分、{count}=附件个数。主题里若漏写 {date}，保存时会自动补到末尾（备份邮件必须能看出是哪天的）。'));
-          const mkMailBtn = (text, primary, onclick) => {
-            const b = actionButton(text.slice(text.indexOf(' ') + 1), primary ? 'save' : text.startsWith('✉') ? 'mail' : 'upload', (primary ? 'primary ' : '') + 'io-mail-btn');
-            b.onclick = onclick;
-            return b;
-          };
-          const collectCfg = () => ({
-            action: 'mail-set',
-            enabled: cbEn.checked,
-            host: fHost.value.trim(),
-            port: Number(fPort.value.trim()) || 465,
-            user: fUser.value.trim(),
-            pass: fPass.value,
-            to: fTo.value.trim(),
-            dailyTime: fromMin(Number(slider.value)),
-            subject: fSubject.value.trim(),
-            body: fBody.value,
-          });
-          const bSave = mkMailBtn('💾 保存配置', true, async () => {
-            try {
-              await api('POST', mail.endpoint, collectCfg());
-              if(fPass.value){fPass.value='';fPass.placeholder='已保存（留空=不修改）';}
-              WorkUI.notice('已保存');
-            } catch (e) { WorkUI.notice(e.message); }
-          });
-          const bTest = mkMailBtn('✉️ 发送测试邮件', false, async () => {
-            bTest.disabled = true;
-            try {
-              await api('POST', mail.endpoint, collectCfg());
-              if(fPass.value){fPass.value='';fPass.placeholder='已保存（留空=不修改）';}
-              const r = await api('POST', mail.endpoint, { action: 'mail-send', mode: 'test' });
-              WorkUI.notice(r.message || '测试邮件已发送');
-            } catch (e) { WorkUI.notice(e.message); }
-            bTest.disabled = false;
-          });
-          const bNow = mkMailBtn('📤 立即备份' + mail.label, false, async () => {
-            const account=me, key=mail.endpoint;
-            if(manualJobs.has(key)&&!manualJobs.get(key).done)return;
-            const job={label:mail.label,message:'正在提交',account};
-            manualJobs.set(key,job);renderManualJobs();
-            try {
-              const saved=await api('POST',key,collectCfg());
-              if(account!==me)return;
-              fPass.value='';
-              if(!saved.manualQueue){
-                job.message='正在发送，可关闭设置，请保持网页打开';renderManualJobs();
-                await api('POST',key,{action:'mail-send'});
-                finishManual(key,job,'发送成功');return;
-              }
-              const r=await api('POST',key,{action:'mail-queue'});
-              if(!r.task)throw Error('请先部署新版后端');
-              followManual(key,mail.label,r.task,account);
-            }catch(e){
-              if(account!==me)return;
-              if(e.network){
-                try{const r=await api('POST',key,{action:'mail-status'});
-                  if(r.task && ['queued','running'].includes(r.task.status)){followManual(key,mail.label,r.task,account);return;}
-                }catch{}
-              }
-              finishManual(key,job,'未确认提交，请检查后端版本或连接。'+e.message);
+        const {label,endpoint:key}=mail;
+        const {head,sec:panel}=mkCollapse(label+'邮件备份',false,'mail','手动');
+        if(label==='款项统计')head.classList.add('settings-last');
+        body.append(head,panel);
+        let loaded=false;
+        head.addEventListener('click',()=>{
+          if(head.getAttribute('aria-expanded')==='true'&&!loaded)loadMail();
+        });
+        async function loadMail(){
+          loaded=true;
+          panel.replaceChildren(WorkUI.skeleton('list',2));
+          const account=me;
+          try{
+            const result=await api('POST',key,{action:'mail-get'});
+            if(!panel.isConnected||me!==account)return;
+            const cfg=result.cfg;
+            if(!cfg)throw Error('未读取到邮箱配置');
+            panel.replaceChildren();
+            const top=el('div','mail-send-bar');
+            const info=el('div','mail-destination');
+            const address=el('strong');
+            info.append(el('span','',label+' Excel · 收件邮箱'),address);
+            const send=actionButton('立即备份'+label,'mail','primary');
+            send.dataset.backupKey=key;
+            top.append(info,send);
+            const status=el('div','modal-hint');
+            status.dataset.backupStatus=key;
+            status.setAttribute('role','status');
+            const details=el('details','mail-options');
+            details.appendChild(el('summary','','邮箱配置与测试'));
+            panel.append(top,status,details);
+            const mkField=(name,value,placeholder,type='text')=>{
+              const row=el('label','io-mail-row');
+              const input=el(type==='textarea'?'textarea':'input','edit-input');
+              if(type==='textarea'){input.rows=3;input.classList.add('io-mail-body');}
+              else input.type=type;
+              input.value=value||'';
+              input.placeholder=placeholder;
+              input.autocomplete=type==='password'?'new-password':'off';
+              row.append(el('span','io-mail-label',name),input);
+              details.appendChild(row);
+              return input;
+            };
+            const host=mkField('SMTP 服务器',cfg.host,'smtp.163.com');
+            const port=mkField('端口',cfg.port,'465','number');
+            const from=mkField('发件邮箱',cfg.user,'you@163.com','email');
+            const pass=mkField('SMTP 授权码','',cfg.hasPass?'已保存，留空不修改':'请填写邮箱授权码','password');
+            const to=mkField('收件邮箱（多个用逗号分隔）',cfg.to,'a@163.com, b@163.com');
+            const subject=mkField('邮件主题',cfg.subject,'[报价系统] '+label+'备份 {date}');
+            const content=mkField('邮件正文',cfg.body||mail.body,'可使用 {date}、{time}、{count}','textarea');
+            details.appendChild(el('div','modal-hint','仅手动发送。可用 {date} 表示日期，{time} 表示时间，{count} 表示附件数。'));
+            const bar=el('div','io-mail-actions');
+            const save=actionButton('保存配置','save','primary');
+            const test=actionButton('发送测试邮件','mail');
+            bar.append(save,test);
+            details.appendChild(bar);
+            let dirty=false;
+            details.oninput=()=>{dirty=true;address.textContent='配置已修改，请先保存';};
+            function refresh(){
+              address.textContent=to.value.trim()||'尚未设置收件邮箱';
+              if(!cfg.hasPass||!to.value.trim()||!from.value.trim())details.open=true;
             }
-          });
-          bNow.dataset.backupKey=mail.endpoint;
-          const btnRow = el('div', 'modal-actions io-mail-actions');
-          btnRow.appendChild(bSave);
-          btnRow.appendChild(bTest);
-          btnRow.appendChild(bNow);
-          secMail.appendChild(btnRow);
-          const statusNow = el('div', 'modal-hint', '');
-          statusNow.dataset.backupStatus=mail.endpoint;
-          secMail.appendChild(statusNow);
-          renderManualJobs();
-          if(!manualJobs.has(mail.endpoint))restoreManual(mail.endpoint,mail.label);
-          secMail.appendChild(el('div', 'modal-hint', '最近一次自动备份：' + (r.lastSentDate || '暂无记录')));
-          secMail.appendChild(el('div', 'modal-hint', '发送时间按北京时间计算；首次失败后每隔约一分钟重试，最多三次。云函数休眠会延迟发送，需配置定时唤醒。163/126 邮箱：登录网页版邮箱 → 设置 → POP3/SMTP/IMAP → 开启服务并生成「授权码」，把授权码填在上面（不是邮箱登录密码）。收件邮箱可填多个。'));
-        } catch (e) {
-          secMail.innerHTML = '';
-          secMail.appendChild(el('div', 'modal-hint', '邮件备份配置加载失败：' + e.message + '（需先部署最新 scf-deploy.zip）'));
+            refresh();
+            function lock(busy){
+              save.disabled=test.disabled=busy;
+              for(const input of details.querySelectorAll('input,textarea'))input.disabled=busy;
+              send.dataset.saving=String(busy);
+              send.disabled=busy||(manualJobs.has(key)&&!manualJobs.get(key).done);
+            }
+            async function saveSettings(){
+              const payload={action:'mail-set',enabled:false,host:host.value.trim(),port:Number(port.value)||465,
+                user:from.value.trim(),pass:pass.value,to:to.value.trim(),subject:subject.value.trim(),body:content.value};
+              await api('POST',key,payload);
+              if(pass.value){cfg.hasPass=true;pass.value='';pass.placeholder='已保存，留空不修改';}
+              dirty=false;
+              refresh();
+            }
+            save.onclick=test.onclick=async e=>{
+              const testing=e.currentTarget===test;
+              lock(true);
+              try{
+                await saveSettings();
+                if(account!==me)return;
+                if(testing){
+                  const r=await api('POST',key,{action:'mail-send',mode:'test'});
+                  WorkUI.notice(r.message||'测试邮件已发送');
+                }else WorkUI.notice(label+'邮件配置已保存');
+              }catch(e){if(me===account)WorkUI.notice(e.message);}
+              finally{lock(false);}
+            };
+            send.onclick=async()=>{
+              if(me!==account||save.disabled)return;
+              if(dirty||!cfg.hasPass||!to.value.trim()||!from.value.trim()){
+                details.open=true;
+                WorkUI.notice('请先填写并保存'+label+'邮件配置');
+                return;
+              }
+              if(manualJobs.has(key)&&!manualJobs.get(key).done)return;
+              const job={label,message:'正在提交',account};
+              manualJobs.set(key,job);
+              renderManualJobs();
+              try{
+                const r=await api('POST',key,{action:'mail-queue'});
+                if(!r.task?.id)throw Error('服务器未返回任务编号，请检查后端版本');
+                followManual(key,label,r.task,account);
+              }catch(e){
+                if(me!==account)return;
+                if(e.network){
+                  try{
+                    const r=await api('POST',key,{action:'mail-status'});
+                    if(['queued','running'].includes(r.task?.status)){followManual(key,label,r.task,account);return;}
+                  }catch{}
+                }
+                finishManual(key,job,e.network?'提交结果未确认，请先检查收件箱。':e.message);
+              }
+            };
+            renderManualJobs();
+            if(!manualJobs.has(key)||manualJobs.get(key).done)restoreManual(key,label);
+          }catch(e){
+            if(!panel.isConnected||account!==me)return;
+            const retry=actionButton('重新加载','history');
+            retry.onclick=loadMail;
+            const hint=e.status===410?'当前后端已暂停邮件接口，请更新腾讯云函数后重试。':'配置加载失败 · '+e.message;
+            panel.replaceChildren(el('div','modal-hint',hint),retry);
+          }
         }
-      })();
       }
     }
   }
@@ -7160,6 +6916,7 @@
   }
 
   function closeModal() {
+    if(suspendedQuote){const restore=suspendedQuote;suspendedQuote=null;restore();return;}
     cancelIoExport();
     cancelIoUpload();
     $('#modal-mask').classList.add('hidden');
@@ -7203,21 +6960,15 @@
 
   // 把历史记录还原成可编辑的报价数据（与刚生成时同一套卡片：点配件名/单价/数量修改、可插入删除）
   function quoteFromHistory(h) {
-    const items = [];
-    const manual = {};
-    (h.items || []).forEach((i) => {
-      const price = i.price != null ? i.price : 0;
-      const qty = Math.max(1, parseInt(i.qty, 10) || 1);
-      if (i.manual) manual[i.name] = { qty, price };
-      else items.push({ name: i.name, short: i.short || i.name, category: i.category || 'other', qty, price, note: i.note || '', subtotal: price * qty });
-    });
+    const items=(h.items||[]).map(quoteLine);
     return {
+      fromHistory:true,
       machine: h.machine,
       machineFamily: h.machineName || h.machine,
       machineVariant: h.machineVariant || null,
       requirement: { summary: h.text || '' },
       items,
-      missing: h.missing || [],
+      missing:(h.missing||[]).filter(m=>!items.some(i=>i.manual&&i.name===m.name)),
       notes: [],
       checks: [],
       total: 0, simple: '', detail: '',
@@ -7226,7 +6977,7 @@
 
   // 历史报价编辑：弹窗里挂一张与刚生成时完全一样的可编辑报价卡（另存为新历史）
   function openHistoryEditable(h) {
-    openModal('编辑历史报价' + (h.clientName ? '（给「' + h.clientName + '」）' : ''));
+    openModal('编辑历史报价' + (h.clientName ? '（给「' + h.clientName + '」）' : ''),true);
     const body = $('#modal-body');
     body.appendChild(el('div', 'modal-hint',
       '这是这份历史报价的可编辑副本：点配件名 / 单价 / 数量即可修改，可插入、删除配件。改完点卡片下方的「保存到历史」会另存为一条新记录，原记录保留。'));
