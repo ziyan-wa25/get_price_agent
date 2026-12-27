@@ -297,16 +297,28 @@
     input.placeholder='粘贴新的 DeepSeek API Key';
     input.setAttribute('aria-label',input.placeholder);
     const hint = el('div','modal-hint','仅管理员可更换。验证通过后用于全员的文字报价和图片识别。');
-    const save = el('button','ui-action','验证并保存');
+    const save = actionButton('验证并保存','save','primary');
     const reset = el('button','ui-action','恢复环境密钥');
-    const reload = el('button','ui-action','刷新余额');
+    const reload = actionButton('刷新余额','refresh');
     const actions = el('div','ai-actions');
     actions.append(save,reload,reset);
-    sec.append(status,input,actions,hint);
+    status.setAttribute('aria-live','polite');
+    hint.setAttribute('role','status');
+    const field = el('label','settings-key-field','新 API Key');
+    field.appendChild(input);
+    sec.append(status,field,actions,hint);
     function display() {
       reset.hidden = !(aiInfo?.custom && aiInfo.hasDefault);
-      status.textContent = !aiInfo ? '暂未获取余额，请刷新或检查后端版本' :
-        !aiInfo.suffix ? '未配置密钥' : (aiInfo.custom?'已保存':'环境密钥')+' · ••••'+aiInfo.suffix+'　账户余额 '+balanceLabel(aiInfo);
+      status.replaceChildren();
+      if (!aiInfo || !aiInfo.suffix) {
+        status.textContent = aiInfo ? '未配置密钥' : '暂未获取余额，请刷新或检查后端版本';
+        return;
+      }
+      const source=el('span','',aiInfo.custom?'已保存的密钥':'环境密钥');
+      source.appendChild(el('strong','','•••• '+aiInfo.suffix));
+      const balance=el('span','','账户余额');
+      balance.appendChild(el('strong','',balanceLabel(aiInfo)));
+      status.append(source,balance);
     }
     async function send(change) {
       if (account!==me || !sec.isConnected) return;
@@ -1473,23 +1485,34 @@
     'mail': 'M2 5h20v14H2zM2 5l10 8L22 5',
     'close': 'M6 6l12 12M6 18L18 6',
     'key': 'M14 12a5 5 0 1 0-2-2L3 19v2h4v-3h3z',
+    apps: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+    tasks: 'M20 12v8H4V4h12M8 11l4 4 9-10',
+    order: 'M3 6h12M3 12h9M3 18h7M18 10v10m-4-4 4 4 4-4',
+    shield: 'M12 3 4 6v6q0 6 8 10 8-4 8-10V6zM8.5 12l2.5 2.5 5-5',
+    refresh: 'M21 11a9 9 0 1 0-2 7M21 5v6h-6',
+    sliders: 'M3 7h3m6 0h9M6 7a3 3 0 1 0 6 0 3 3 0 1 0-6 0M3 17h9m6 0h3m-9 0a3 3 0 1 0 6 0 3 3 0 1 0-6 0',
     'eye': 'M2 12Q12-3 22 12Q12 27 2 12zM12 9a3 3 0 1 0 .01 0'
   };
 
-  function actionButton(label, kind, tone = '') {
-    const button = el('button', ('ui-action ' + tone).trim(), label);
-    if (kind === 'add') button.classList.add('ui-report');
+  function actionIcon(kind) {
     const ns = 'http://www.w3.org/2000/svg';
     const icon = document.createElementNS(ns, 'svg');
     icon.setAttribute('viewBox', '0 0 24 24');
     icon.setAttribute('aria-hidden', 'true');
     const line = document.createElementNS(ns, 'path');
     line.setAttribute('d', actionIcons[kind]);
+    icon.appendChild(line);
+    return icon;
+  }
+
+  function actionButton(label, kind, tone = '') {
+    const button = el('button', ('ui-action ' + tone).trim(), label);
+    if (kind === 'add') button.classList.add('ui-report');
+    const icon = actionIcon(kind);
     if (!label && kind === 'remove') {
       button.classList.add('icon-only');
       button.setAttribute('aria-label', '删除');
     }
-    icon.appendChild(line);
     button.prepend(icon);
     return button;
   }
@@ -3085,55 +3108,72 @@
   }
   async function openSettingsModal() {
     openModal('设置');
+    $('#modal-box').classList.add('settings-dialog');
+    $('#modal-title').prepend(actionIcon('sliders'));
     const body = $('#modal-body');
-    // 可收起/展开的折叠区（默认收起，保持设置界面简洁）
-    const mkCollapse = (title, defOpen) => {
-      const head = el('div', 'settings-collapse');
-      const arrow = el('span', 'settings-arrow', defOpen ? '▾' : '▸');
+    const rowIcon = kind => {
+      const icon = el('span','settings-icon');
+      icon.appendChild(actionIcon(kind));
+      return icon;
+    };
+    let sectionId = 0;
+    const mkCollapse = (title, defOpen, icon, note) => {
+      const head = el('button','settings-collapse');
+      head.type = 'button';
+      if (icon) head.appendChild(rowIcon(icon));
+      head.appendChild(el('span','settings-collapse-title',title));
+      if (note) head.appendChild(el('span','settings-meta',note));
+      const arrow = el('span','settings-arrow');
+      arrow.setAttribute('aria-hidden','true');
       head.appendChild(arrow);
-      head.appendChild(el('span', 'settings-collapse-title', title));
-      const sec = el('div', 'settings-section');
-      head.onclick = () => {
-        const open = sec.style.display !== 'none';
-        sec.style.display = open ? 'none' : '';
-        arrow.textContent = open ? '▸' : '▾';
-      };
-      if (!defOpen) sec.style.display = 'none';
-      return { head, sec };
+      const sec = el('div','settings-section');
+      sec.id = 'settings-panel-' + (++sectionId);
+      head.setAttribute('aria-controls',sec.id);
+      function expand(open) {
+        sec.style.display = open ? '' : 'none';
+        head.setAttribute('aria-expanded', String(open));
+        if (open) requestAnimationFrame(() => {
+          if (!head.isConnected || !sec.offsetHeight) return;
+          // Reveal the expanded content without scrolling the heading out of view.
+          const bounds = body.getBoundingClientRect();
+          const excess = sec.getBoundingClientRect().bottom - bounds.bottom + 12;
+          const room = head.getBoundingClientRect().top - bounds.top - 12;
+          body.scrollTop += Math.max(0, Math.min(excess,room));
+        });
+      }
+      head.onclick = () => expand(sec.style.display === 'none');
+      expand(defOpen);
+      return {head,sec,expand};
     };
-    const openCollapse = (c) => { // 程序化展开折叠区（返回上一级时用）
-      c.sec.style.display = '';
-      const a = c.head.querySelector('.settings-arrow');
-      if (a) a.textContent = '▾';
-    };
-    body.appendChild(el('div', 'settings-label', '页面开关'));
-    const sec = el('div', 'settings-section');
+    const personal = el('div','settings-caption','个人偏好');
+    personal.appendChild(el('span','','仅自己可见 · 自动保存'));
+    body.appendChild(personal);
+    const sec = el('div','settings-toggles');
     body.appendChild(sec);
-    const mkToggle = (labelText, key) => {
-      const lab = el('label', 'fav-vis-item');
+    const mkToggle = (labelText,key,icon) => {
+      const lab = el('label','settings-toggle');
       const cb = el('input');
       cb.type = 'checkbox';
+      cb.setAttribute('role','switch');
       cb.checked = !(prefs && prefs[key]);
-      lab.appendChild(cb);
-      lab.appendChild(el('span', '', labelText));
+      lab.append(rowIcon(icon),el('span','settings-toggle-name',labelText),cb);
       sec.appendChild(lab);
       cb.onchange = async () => {
+        cb.disabled = true;
         try {
           const r = await api('POST', '/api/prefs-item', { key, value: !cb.checked });
           prefs = prefs || {};
           prefs[key] = r.value;
           applyPrefs();
         } catch (e) { cb.checked = !cb.checked; alert(e.message); }
+        finally { cb.disabled = false; }
       };
-      return cb;
     };
-    mkToggle('显示「应用收藏夹」入口', 'hideApps');
-    mkToggle('显示「代办事项」入口', 'hideTodos'); // 与应用收藏夹同一模式
-    sec.appendChild(el('div', 'modal-hint', '关闭后侧栏（含手机端抽屉）不再显示对应入口；已有数据不受影响。设置只对自己生效，改动立即保存。'));
-    // 个人侧栏功能排序（仅桌面侧栏）——可收起/展开，默认收起
-    const ord = mkCollapse('侧栏功能排序（仅桌面侧栏生效）', false);
-    body.appendChild(ord.head);
-    body.appendChild(ord.sec);
+    mkToggle('显示应用收藏夹', 'hideApps', 'apps');
+    mkToggle('显示代办事项', 'hideTodos', 'tasks');
+    const ord = mkCollapse('侧栏功能排序', false, 'order','仅桌面端');
+    ord.head.classList.add('settings-last');
+    body.append(ord.head,ord.sec);
     const secOrd = ord.sec;
     const curOrder = PAGE_ORDER_KEYS.map((id) => document.getElementById(id)).filter(Boolean).map((b) => b.id);
     const labelOf = (id) => { const b = document.getElementById(id); return b ? b.textContent.trim() : id; };
@@ -3147,7 +3187,7 @@
     };
     const renderOrd = () => {
       secOrd.innerHTML = '';
-      secOrd.appendChild(el('div', 'modal-hint', '按住某一行上下拖动到目标位置，松手自动保存（仅桌面侧栏生效）。'));
+      secOrd.appendChild(el('div', 'modal-hint', '上下拖动调整桌面侧栏顺序，松开自动保存。'));
       const list = el('div', 'order-list');
       secOrd.appendChild(list);
       let dragEl = null;
@@ -3187,7 +3227,10 @@
     renderOrd();
     // admin：功能权限管理（无库存产品统计的修改权也已并入其中）——标题同步渲染，名单异步填充，默认收起
     if (me && me.role === 'admin') {
-      const permTop = mkCollapse('功能权限管理', false);
+      body.appendChild(el('div','settings-caption','管理员设置'));
+      const permTop = mkCollapse('功能权限管理', false,'shield');
+      permTop.head.classList.add('settings-first');
+      if (impToken) permTop.head.classList.add('settings-last');
       body.appendChild(permTop.head);
       body.appendChild(permTop.sec);
       const secPerm = permTop.sec;
@@ -3200,15 +3243,18 @@
           const all = pr.all || {};
           const permUsers = pr.users || [];
           secPerm.innerHTML = '';
-          secPerm.appendChild(el('div', 'modal-hint', '按功能勾选可用成员，改动立即生效；管理员始终拥有全部权限。'));
+          secPerm.appendChild(el('div', 'modal-hint', '勾选后立即生效，管理员始终拥有全部权限。'));
           const groups = [];
           defs.forEach((p) => { if (!groups.includes(p.group)) groups.push(p.group); });
           groups.forEach((g) => {
             const gc = mkCollapse(g, false);
+            gc.sec.classList.add('settings-members');
             secPerm.appendChild(gc.head);
             secPerm.appendChild(gc.sec);
             defs.filter((p) => p.group === g).forEach((p) => {
-              gc.sec.appendChild(el('div', 'settings-label', p.name + (p.desc ? '：' + p.desc : '')));
+              const label = el('div','settings-label',p.name);
+              if (p.desc) label.appendChild(el('span','settings-description',p.desc));
+              gc.sec.appendChild(label);
               permUsers.forEach((un) => {
                 const l = el('label', 'fav-vis-item');
                 const c = el('input');
@@ -3236,7 +3282,7 @@
       })();
 
       // admin：出入库权限管理（并入「功能权限管理」区内部：按分表授权 + 物流单号备注人名名单）
-      const ioTop = mkCollapse('出入库权限（按分表授权 / 物流单号备注人名名单）', false);
+      const ioTop = mkCollapse('出入库权限', false);
       const secIo = ioTop.sec;
       const mountIoSec = () => {
         if (secIo.isConnected) return;
@@ -3245,21 +3291,24 @@
         renderIoPermSec(ioData);
         if (reopenSettingsIo) {
           reopenSettingsIo = false;
-          openCollapse(permTop); // 返回上一级：直接展开功能权限管理与出入库权限区
-          openCollapse(ioTop);
+          permTop.expand(true); // 返回上一级：直接展开功能权限管理与出入库权限区
+          ioTop.expand(true);
         }
       };
       const renderIoPermSec = (dat) => {
         secIo.innerHTML = '';
         if (!dat) { secIo.appendChild(el('div', 'modal-hint', '加载出入库数据中…')); return; }
         if (!(dat.books || []).length) { secIo.appendChild(el('div', 'modal-hint', '暂无出入库序列号：在「出入库」页上传 Excel 后，这里会按分表列出授权入口。')); return; }
-        secIo.appendChild(el('div', 'modal-hint', '每个分表单独授权：点「设置名单」勾选成员的 可编辑 / 可见全部 / 只看自己（物流单号三档互斥），保存立即生效。'));
+        secIo.appendChild(el('div', 'modal-hint', '各分表单独授权。物流单号还可设置仅查看本人记录。'));
         (dat.books || []).forEach((b) => {
           secIo.appendChild(el('div', 'settings-label', '序列号：' + b.serial));
           (b.sheets || []).forEach((s) => {
             const row = el('div', 'io-perm-row');
             const svN = (s.selfViewers || []).length;
-            row.appendChild(el('span', 'io-perm-sheet', '· ' + s.name + '（编辑 ' + (s.editors || []).length + ' / 可见 ' + (s.viewers || []).length + (svN ? ' / 只看自己 ' + svN : '') + '）'));
+            const info = el('span','io-perm-sheet',s.name);
+            info.appendChild(el('span','settings-description','编辑 '+(s.editors || []).length+
+              ' · 可见 '+(s.viewers || []).length+(svN?' · 只看自己 '+svN:'')));
+            row.appendChild(info);
             const btn = actionButton('设置名单', 'people');
             btn.onclick = () => openIoPermModal(s, { fromSettings: true });
             row.appendChild(btn);
@@ -3269,7 +3318,7 @@
         // 物流单号·备注人名名单（默认收起，保持设置区整洁；从注册账号中勾选）
         const usernames = dat.usernames || [];
         if (usernames.length) {
-          const nameTop = mkCollapse('物流单号 · 备注人名名单（勾选的人出现在「备注」列选择栏）', false);
+          const nameTop = mkCollapse('物流单号 · 备注人名名单', false);
           secIo.appendChild(nameTop.head);
           secIo.appendChild(nameTop.sec);
           const secNames = nameTop.sec;
@@ -3296,7 +3345,7 @@
             } catch (e) { alert(e.message); }
           };
           secNames.appendChild(bNames);
-          secNames.appendChild(el('div', 'modal-hint', '说明：名单只能从已注册的账号里勾选；「只看自己」的成员按行内备注=自己的用户名匹配可见行。'));
+          secNames.appendChild(el('div', 'modal-hint', '勾选的账号会显示在备注下拉框中。仅查看本人记录时，系统按备注中的用户名匹配。'));
         }
       };
       renderIoPermSec(ioData);
@@ -3314,7 +3363,9 @@
       })();
 
       if (!impToken && me?.role==='admin') {
-        const panel = mkCollapse('DeepSeek API 密钥与余额',false);
+        const panel = mkCollapse('DeepSeek API 密钥与余额',false,'key');
+        panel.head.classList.add('settings-last');
+        panel.sec.classList.add('settings-ai');
         body.append(panel.head,panel.sec);
         renderAiSettings(panel.sec);
       }
@@ -5526,37 +5577,40 @@
   function openIoPermModal(sheet, opts) {
     const fromSettings = !!(opts && opts.fromSettings);
     const isLogiSheet = /物流单号/.test(String(sheet.name || ''));
-    openModal('分表权限 — ' + sheet.name);
+    openModal('分表权限 · ' + sheet.name);
+    $('#modal-box').classList.add('settings-dialog');
+    $('#modal-title').prepend(actionIcon('shield'));
     const body = $('#modal-body');
     body.appendChild(el('div', 'modal-hint', isLogiSheet
-      ? '物流单号分表三档权限（互斥）：「可编辑」= 改行/追加并看全部；「可见」= 看全部行；「只看自己」= 只能看到备注是自己名字的行（导入的他人行不可见）。一个都不勾 = 该成员完全不可见。'
-      : '勾选「可编辑」的成员可以修改/追加该分表；「可见」的成员能查看该分表（编辑者自动可见）。一个都不勾 = 仅 admin 可见可编辑。'));
+      ? '可编辑的成员可查看全部记录。「只看自己」仅显示备注为本人姓名的行，与其他权限互斥。未勾选的成员无法查看分表。'
+      : '勾选「可见」允许查看全部记录，勾选「可编辑」同时允许修改。未勾选的成员无法查看分表。'));
     const names = ioData && ioData.usernames ? ioData.usernames.filter((u) => u !== me.username) : [];
     const edSel = new Set(sheet.editors || []);
     const vwSel = new Set(sheet.viewers || []);
     const svSel = new Set(isLogiSheet ? (sheet.selfViewers || []) : []);
     // 表格式排版：成员列 + 各权限列（物流单号 4 列，其余 3 列）；表头悬浮、行分隔线
     const grid = el('div', 'io-perm-grid');
-    grid.style.gridTemplateColumns = isLogiSheet ? '1fr 76px 76px 88px' : '1fr 84px 84px';
+    grid.classList.toggle('io-logistics',isLogiSheet);
     grid.appendChild(el('div', 'io-perm-head', '成员'));
     grid.appendChild(el('div', 'io-perm-head', '可编辑'));
     grid.appendChild(el('div', 'io-perm-head', '可见'));
     if (isLogiSheet) grid.appendChild(el('div', 'io-perm-head', '只看自己'));
     names.forEach((u) => {
       grid.appendChild(el('div', 'io-perm-name', u));
-      const mkCb = () => {
-        const d = el('div', 'io-perm-cb');
+      const mkCb = label => {
+        const d = el('label', 'io-perm-cb');
         const c = el('input');
         c.type = 'checkbox';
         d.appendChild(c);
         grid.appendChild(d);
+        c.setAttribute('aria-label',u+' · '+label);
         return c;
       };
-      const cbE = mkCb();
+      const cbE = mkCb('可编辑');
       cbE.checked = edSel.has(u);
-      const cbV = mkCb();
+      const cbV = mkCb('可见');
       cbV.checked = vwSel.has(u);
-      const cbS = isLogiSheet ? mkCb() : null;
+      const cbS = isLogiSheet ? mkCb('只看自己') : null;
       if (cbS) cbS.checked = svSel.has(u);
       cbE.onchange = () => {
         if (cbE.checked) {
@@ -7087,6 +7141,7 @@
   function openModal(title, wide) {
     cancelIoExport();
     cancelIoUpload();
+    $('#modal-box').classList.remove('settings-dialog');
     $('#modal-title').textContent = title;
     $('#modal-body').innerHTML = '';
     $('#modal-box').classList.toggle('modal-wide', !!wide); // 账号管理等宽弹窗
