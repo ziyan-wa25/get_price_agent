@@ -241,6 +241,7 @@
       ioEdit = ioSaving = null;
     }
     clearInterval(backupAlertTimer);
+    aiInfo=null; aiSequence++; $('#ai-balance').hidden=true;
     token = '';
     me = null;
     ioEntering = null;
@@ -255,6 +256,84 @@
     if (expired) $('#login-err').textContent = '登录已失效，请重新登录';
   }
 
+  const MAIL_ENABLED = false;
+  let aiInfo = null, aiSequence = 0;
+  function balanceLabel(info) {
+    if (!info.suffix) return '未配置密钥';
+    return info.balances.map(b => (b.currency==='CNY'?'¥':b.currency+' ')+b.amount).join(' / ');
+  }
+  async function updateBalance(change) {
+    const badge = $('#ai-balance'), seq = ++aiSequence;
+    const account = me;
+    badge.hidden = !(account?.role==='admin' && !impToken);
+    aiInfo = null;
+    if (badge.hidden) return;
+    badge.textContent = 'AI 余额 ···';
+    badge.disabled = true;
+    try {
+      const info = await api(change?'POST':'GET','/api/ai-settings',change);
+      if (seq!==aiSequence || account!==me) return;
+      aiInfo = info;
+      badge.textContent = 'AI 余额 '+balanceLabel(info);
+      badge.title = 'DeepSeek 账户可用余额 · '+new Date().toLocaleTimeString()+' · 点击刷新';
+      return info;
+    } catch(e) {
+      if (seq!==aiSequence || account!==me) return;
+      if (e.status===404) badge.hidden=true;
+      badge.textContent = 'AI 余额 · 重试';
+      badge.title = e.message;
+      if(change) throw e;
+    } finally {
+      if(seq===aiSequence) badge.disabled=false;
+    }
+  }
+  function renderAiSettings(sec) {
+    const account = me;
+    const status = el('div','ai-account');
+    const input = el('input','ai-key');
+    input.type='password';
+    input.autocomplete='new-password';
+    input.spellcheck=false;
+    input.placeholder='粘贴新的 DeepSeek API Key';
+    input.setAttribute('aria-label',input.placeholder);
+    const hint = el('div','modal-hint','仅管理员可更换。验证通过后用于全员的文字报价和图片识别。');
+    const save = el('button','ui-action','验证并保存');
+    const reset = el('button','ui-action','恢复环境密钥');
+    const reload = el('button','ui-action','刷新余额');
+    const actions = el('div','ai-actions');
+    actions.append(save,reload,reset);
+    sec.append(status,input,actions,hint);
+    function display() {
+      reset.hidden = !(aiInfo?.custom && aiInfo.hasDefault);
+      status.textContent = !aiInfo ? '暂未获取余额，请刷新或检查后端版本' :
+        !aiInfo.suffix ? '未配置密钥' : (aiInfo.custom?'已保存':'环境密钥')+' · ••••'+aiInfo.suffix+'　账户余额 '+balanceLabel(aiInfo);
+    }
+    async function send(change) {
+      if (account!==me || !sec.isConnected) return;
+      save.disabled=reset.disabled=reload.disabled=input.disabled=true;
+      hint.textContent=change?'正在验证密钥…':'正在查询余额…';
+      try {
+        const info=await updateBalance(change);
+        display();
+        hint.textContent=info?(change?'密钥已更新，对新请求生效。':'余额已刷新。'):'请确认已部署新版云函数。';
+      } catch(e) {
+        hint.textContent=e.status===404?'请先部署新版云函数。':e.message;
+        await updateBalance();
+        display();
+      } finally {
+        save.disabled=reset.disabled=reload.disabled=input.disabled=false;
+      }
+    }
+    save.onclick=()=>{
+      const key=input.value.trim();
+      if(!key) { hint.textContent='请先输入新的 API Key'; input.focus(); return; }
+      input.value='';
+      send({key});
+    };
+    reset.onclick=()=>{if(confirm('确认切换回云函数环境变量中的密钥？'))send({reset:true});};
+    reload.onclick=()=>send();
+    display();
+  }
   let backupAlertTimer, checkingBackupAlerts=false;
   async function checkBackupAlerts(){
     if(checkingBackupAlerts || me?.role!=='admin'||document.hidden)return;
@@ -271,7 +350,9 @@
   }
   function enterApp() {
     clearInterval(backupAlertTimer);
-    if(me.role==='admin'){checkBackupAlerts();backupAlertTimer=setInterval(checkBackupAlerts,60000);}
+    $('#ai-balance').onclick=()=>updateBalance();
+    updateBalance();
+    if(MAIL_ENABLED && me.role==='admin'){checkBackupAlerts();backupAlertTimer=setInterval(checkBackupAlerts,60000);}
     $('#login-view').classList.add('hidden');
     $('#app-view').classList.remove('hidden');
     const who = $('#whoami');
@@ -286,7 +367,7 @@
     // 模拟登录按需求与正常页面完全一致：不显示任何横幅/提示；桌面端用左下角「退出模拟」返回 admin
     $('#btn-exit-imp').classList.toggle('hidden', !impToken);
     resetUserData();
-    if(me.role==='admin'){restoreManual('/api/io-item','出入库');restoreManual('/api/payment-mail','款项统计');}
+    if(MAIL_ENABLED && me.role==='admin'){restoreManual('/api/io-item','出入库');restoreManual('/api/payment-mail','款项统计');}
     // 清掉上一任用户留在内存里的页面数据（价格/库存/应收/历史），防止越权残留
     newChat();
     loadHistory(); // 历史报价体积大，按需求不参与并行预取（避免压力过大），仅在登录时正常加载
@@ -3232,6 +3313,12 @@
         }
       })();
 
+      if (!impToken && me?.role==='admin') {
+        const panel = mkCollapse('DeepSeek API 密钥与余额',false);
+        body.append(panel.head,panel.sec);
+        renderAiSettings(panel.sec);
+      }
+      if (!MAIL_ENABLED) return;
       // 两套邮件设置独立保存和发送，各自的 SMTP、收件地址、时间、模板互不影响。
       for (const mail of [
         {label:'出入库',endpoint:'/api/io-item',body:'出入库 Excel 已自动备份（原格式，居中排版）。\n备份时间：{date} {time}\n附件共 {count} 个。'},
@@ -7093,6 +7180,8 @@
     const hint = el('div', 'modal-hint', '权限管理：请在「设置 → 功能权限管理」里按功能勾选每个账号的可用权限（管理员始终全部可用）。岗位名只是历史模板标签，不再决定权限。删除规则：admin 可以删除任何人（历史报价一并删除），唯独不能删除自己。');
     body.appendChild(hint);
 
+    const note=el('div','modal-hint','AI 用量从新版后端启用后累计，含报价、复核及图片识别。按工作日分时价格估算，旧版 chat 按 Flash 估算。节假日及实际扣费以 DeepSeek 账单为准。');
+    body.appendChild(note);
     const listBox = el('div');
     body.appendChild(listBox);
 
@@ -7100,10 +7189,27 @@
       listBox.innerHTML = '';
       try {
         const r = await api('GET', '/api/users');
+        const labels=new Map();
+        const usage=api('GET','/api/ai-usage');
+        usage.then(data=>{
+          for(const item of data.users) {
+            const label=labels.get(item.username);
+            if(label) label.textContent='AI · '+item.tokens.toLocaleString('zh-CN')+' Tokens · 约 ¥'+item.amount.toFixed(6).replace(/0{1,4}$/,'')+
+              (item.unpriced?'（另有 '+item.unpriced+' 次未计价）':'');
+          }
+        }).catch(e=>{
+          note.textContent=e.status===404?'AI 用量需要新版云函数':'AI 用量暂时无法读取';
+          labels.forEach(label=>label.remove());
+        });
         (r.users || []).forEach((u) => {
           const row = el('div', 'user-row');
           row.appendChild(el('span', 'u-name', u.username));
-          row.appendChild(el('span', 'u-login', '登录 ' + (u.loginCount || 0) + ' 次 · ' + (u.lastLoginAt ? '最近 ' + new Date(u.lastLoginAt).toLocaleString('zh-CN') : '从未登录')));
+          const detail=el('div','ai-user-detail');
+          detail.appendChild(el('span', 'u-login', '登录 ' + (u.loginCount || 0) + ' 次 · ' + (u.lastLoginAt ? '最近 ' + new Date(u.lastLoginAt).toLocaleString('zh-CN') : '从未登录')));
+          const label=el('span','ai-cost','AI 用量查询中…');
+          labels.set(u.username,label);
+          detail.appendChild(label);
+          row.appendChild(detail);
           const isSelf = u.username === me.username;
           const isExtraAdmin = u.role === 'admin' && !isSelf; // 历史遗留的多余管理员：可改岗、可删除
           if (isExtraAdmin) {

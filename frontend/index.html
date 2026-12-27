@@ -10,7 +10,7 @@
   <link rel="icon" type="image/png" href="icon-192.png?v=70">
   <link rel="icon" type="image/svg+xml" href="xch-tab.svg">
   <link rel="apple-touch-icon" href="icon-192.png?v=70">
-  <link rel="stylesheet" href="styles.css?v=20261226-fix72">
+  <link rel="stylesheet" href="styles.css?v=20261227-fix73">
 </head>
 
 <body>
@@ -80,7 +80,7 @@
     </aside>
 
     <main class="chat-main">
-      <header class="work-head"><h1 id="work-title">智能报价</h1><span id="work-date"></span></header>
+      <header class="work-head"><h1 id="work-title">智能报价</h1><button id="ai-balance" type="button" hidden title="点击刷新 DeepSeek 余额"></button><span id="work-date"></span></header>
       <div id="backup-banner" role="status"></div>
       <section id="history-page" class="price-page hidden">
         <div class="price-toolbar"><span id="history-count"></span><input id="history-search" type="search" class="price-search" placeholder="搜索客户、机型或金额" aria-label="搜索历史报价"></div>
@@ -209,12 +209,12 @@
 
   <script src="config.js?v=20261120-fix43"></script>
   <script src="xlsx.full.min.js?v=20261120-fix43"></script>
-  <script src="io-grid.js?v=20261226-fix72"></script>
-  <script src="app.js?v=20261226-fix72"></script>
+  <script src="io-grid.js?v=20261227-fix73"></script>
+  <script src="app.js?v=20261227-fix73"></script>
   <script>
     // PWA：注册 Service Worker（仅 https 或 localhost 生效；用 file:// 本地打开时自动跳过，不影响任何现有功能）
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || ['localhost', '127.0.0.1'].indexOf(location.hostname) !== -1)) {
-          window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js?v=20261226-fix72').catch(function () {}); });
+          window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js?v=20261227-fix73').catch(function () {}); });
     }
   </script>
 </body>

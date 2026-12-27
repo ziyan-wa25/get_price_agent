@@ -1287,3 +1287,20 @@ body button.ui-action:disabled { opacity:.55; cursor:not-allowed; }
 #io-content .io-grid.io-sized :is(th,td):not(.io-number) { min-width:0; white-space:pre-wrap; overflow-wrap:anywhere }
 #io-content .io-grid td:not(.io-col-date) {white-space:pre-wrap}
 #io-content .io-grid col:first-child {width:64px}
+
+/* Admin-only AI account controls */
+#ai-balance {margin-left:auto;margin-right:12px;padding:5px 11px;background:#eff6ff;border:1px solid #dbe7f6;border-radius:16px;color:#22528a;line-height:1.45;font-family:inherit;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap}
+#ai-balance:hover {background:#e3efff}
+#ai-balance[hidden],.ai-actions button[hidden]{display:none!important}
+.ai-account,.ai-cost {color:#22528a;font-weight:600;font-variant-numeric:tabular-nums}
+.ai-account {font-size:14px;margin:4px 0 12px}
+.ai-key {width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid #d5dfeb;border-radius:8px;font-size:14px}
+.ai-actions {display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
+.ai-user-detail {display:grid;gap:4px;margin:0 8px;overflow-wrap:anywhere}
+.ai-cost {font-size:12px}
+.user-row:has(.ai-user-detail){flex-wrap:wrap;gap:5px}
+@media(max-width:760px){
+ #ai-balance {margin-right:0;font-size:11px;max-width:48vw;overflow:hidden;text-overflow:ellipsis}
+ #ai-balance:not([hidden]) + #work-date {display:none}
+ .ai-user-detail {order:10;width:100%;margin:4px 0}
+}
