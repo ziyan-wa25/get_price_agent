@@ -3,9 +3,9 @@
 // - API（含 /api/ 的请求）与跨域请求（腾讯云 SCF）：一律直连，绝不缓存——登录态与库存/报价/应收/进项数据必须实时
 // - 其余同源 GET（页面导航 + 静态文件）：network-first——在线时拿最新版并顺带刷新缓存，断网时回退到缓存的界面壳
 // - 升级方式：改下方 CACHE 名称发布新版 SW，activate 时自动淘汰全部旧缓存
-const CACHE = 'xch-quote-pwa-v54';
+const CACHE = 'xch-quote-pwa-v55';
 const SHELL = [
-  './', './index.html', './io-grid.js?v=20261227-fix74', './app.js?v=20261227-fix74', './styles.css?v=20261227-fix74', './io-export-worker.js?v=20261221-fix70',
+  './', './index.html', './ui.js?v=20261227-fix75', './io-grid.js?v=20261227-fix75', './app.js?v=20261227-fix75', './styles.css?v=20261227-fix75', './io-export-worker.js?v=20261221-fix70',
   './config.js?v=20261120-fix43', './xlsx.full.min.js?v=20261120-fix43', './manifest.json?v=70', './icon-192.png?v=70', './icon-512.png?v=70', './xch.svg', './xch-light.svg', './xch-mark.svg', './xch-tab.svg',
 ];
 

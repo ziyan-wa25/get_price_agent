@@ -197,16 +197,16 @@
       bOk.onclick = async () => {
         const np = iNew.value;
         const perr = pwdPolicyClientError(np);
-        if (perr) { alert(perr); return; }
-        if (np !== iNew2.value) { alert('两次输入的新密码不一致'); return; }
-        if (np === iOld.value) { alert('新密码不能与当前密码相同'); return; }
+        if (perr) { WorkUI.notice(perr); return; }
+        if (np !== iNew2.value) { WorkUI.notice('两次输入的新密码不一致'); return; }
+        if (np === iOld.value) { WorkUI.notice('新密码不能与当前密码相同'); return; }
         bOk.disabled = true;
         try {
           await api('POST', '/api/change-password', { oldPassword: iOld.value, newPassword: np });
           me.mustChange = false;
           closeModal();
           enterApp();
-        } catch (e) { alert(e.message); }
+        } catch (e) { WorkUI.notice(e.message); }
         finally { bOk.disabled = false; }
       };
       foot.appendChild(bOk);
@@ -225,21 +225,23 @@
         }
         rowNext.remove();
         step2();
-      } catch (e) { alert(e.message); }
+      } catch (e) { WorkUI.notice(e.message); }
       finally { bNext.disabled = false; }
     };
   }
 
-  function doLogout(expired) {
+  async function doLogout(expired) {
     if (ioEdit) {
       if (expired) IoGrid.persist(ioEdit);
       else {
-        if (!ioSaving && IoGrid.hasChanges(ioEdit) && !confirm('有未保存的出入库修改，确定放弃并退出登录？')) return;
+        if (!ioSaving && IoGrid.hasChanges(ioEdit) && !await WorkUI.ask('放弃并退出', '有未保存的出入库修改，确定放弃并退出登录？', {danger:true})) return;
         if (!ioSaving) { IoGrid.forget(ioEdit); ioReleaseLock(ioEdit.sheetId); }
       }
       stopIoLockHeartbeat();
       ioEdit = ioSaving = null;
     }
+    WorkUI.reset();
+    closeModal();
     clearInterval(backupAlertTimer);
     aiInfo=null; aiSequence++; $('#ai-balance').hidden=true;
     token = '';
@@ -342,7 +344,7 @@
       input.value='';
       send({key});
     };
-    reset.onclick=()=>{if(confirm('确认切换回云函数环境变量中的密钥？'))send({reset:true});};
+    reset.onclick=async()=>{if(await WorkUI.ask('切换密钥', '确认切换回云函数环境变量中的密钥？'))send({reset:true});};
     reload.onclick=()=>send();
     display();
   }
@@ -355,7 +357,7 @@
       const data=await api('GET','/api/backup-alerts');
       for(const notice of data.alerts||[]){
         if(me!==account||document.hidden)return;
-        alert(notice.label+'邮件备份失败\n'+notice.day+' 首次发送及三次重试均失败。\n'+notice.reason+'。请在设置中检查并手动补发。');
+        WorkUI.notice(notice.label+'邮件备份失败\n'+notice.day+' 首次发送及三次重试均失败。\n'+notice.reason+'。请在设置中检查并手动补发。');
         if(me===account)await api('POST','/api/backup-alerts',{id:notice.id});
       }
     }catch(e){/* 下次轮询继续检查，兼容旧版后端 */}finally{checkingBackupAlerts=false;}
@@ -893,8 +895,8 @@
   }
 
   // 报价卡里删除一行配件（目录件与手动填价行都可以删）
-  function deleteCardRow(c, row) {
-    if (!confirm('从本次报价中删除「' + row.name + '」？')) return;
+  async function deleteCardRow(c, row) {
+    if (!await WorkUI.ask('删除配件', '从本次报价中删除「' + row.name + '」？', {danger:true})) return;
     if (row.manual) {
       delete c.manual[row.name];
     } else {
@@ -1294,7 +1296,7 @@
 
   function confirmAdd(c) {
     const name = String(c.adding.name || '').trim();
-    if (!name) { alert('请填写配件名（可搜索目录或自定义）'); return; }
+    if (!name) { WorkUI.notice('请填写配件名（可搜索目录或自定义）'); return; }
     const qty = Math.max(1, parseInt(c.adding.qty, 10) || 1);
     const after = c.adding.after || null;
     if (c.adding.picked && c.adding.picked.name === name) {
@@ -1399,7 +1401,7 @@
         btn.lastChild.nodeValue = '已保存 ✓';
         loadHistory();
       } catch (e) {
-        alert('保存失败：' + e.message);
+        WorkUI.notice('保存失败：' + e.message);
         btn.disabled = false;
         btn.lastChild.nodeValue = '保存到历史';
       }
@@ -1436,7 +1438,7 @@
     const box = $('#stock-content');
     if (stockData) { renderStockPage(); refreshStock(); return; } // 缓存秒开 + 后台静默刷新
     box.innerHTML = '';
-    box.appendChild(el('div', 'modal-hint', '加载中…'));
+    box.appendChild(WorkUI.skeleton());
     try {
       stockData = await api('GET', '/api/stock');
     } catch (e) {
@@ -1904,14 +1906,14 @@
 
   async function saveStockWhEdit() {
     const changes = stockChangedWh();
-    if (!changes.length) { alert('还没有改动：请先在「备注（库房）」列修改内容'); return; }
-    if (!confirm('保存 ' + changes.length + ' 行库房备注？')) return;
+    if (!changes.length) { WorkUI.notice('还没有改动：请先在「备注（库房）」列修改内容'); return; }
+    if (!await WorkUI.ask('确认保存', '保存 ' + changes.length + ' 行库房备注？')) return;
     try {
       const r = await api('POST', '/api/stock-wh-batch', { changes });
-      alert('已保存 ' + r.applied + ' 行库房备注');
+      WorkUI.notice('已保存 ' + r.applied + ' 行库房备注');
       exitStockBatch();
       loadStock();
-    } catch (e) { alert('保存失败：' + e.message); }
+    } catch (e) { WorkUI.notice('保存失败：' + e.message); }
   }
 
   function stockWhRow(orig) {
@@ -1930,15 +1932,15 @@
   async function saveStockBatchEdit() {
     const changes = stockChangedRows();
     const deletes = Array.from(stockDelSel);
-    if (!changes.length && !deletes.length) { alert('还没有改动：请先在表格里修改格子，或勾选要删除的行'); return; }
+    if (!changes.length && !deletes.length) { WorkUI.notice('还没有改动：请先在表格里修改格子，或勾选要删除的行'); return; }
     const msg = (changes.length ? '修改 ' + changes.length + ' 行' : '') + (changes.length && deletes.length ? '、' : '') + (deletes.length ? '删除 ' + deletes.length + ' 行' : '');
-    if (!confirm('保存' + msg + '？')) return;
+    if (!await WorkUI.ask('确认保存', '保存' + msg + '？', {danger:!!deletes.length})) return;
     try {
       const r = await api('POST', '/api/stock-item', { action: 'batch-save', changes, deletes });
-      alert('已保存：修改 ' + r.applied + ' 行' + (r.deleted ? '，删除 ' + r.deleted + ' 行' : ''));
+      WorkUI.notice('已保存：修改 ' + r.applied + ' 行' + (r.deleted ? '，删除 ' + r.deleted + ' 行' : ''));
       exitStockBatch();
       loadStock();
-    } catch (e) { alert('保存失败：' + e.message); }
+    } catch (e) { WorkUI.notice('保存失败：' + e.message); }
   }
 
   async function confirmStockEdit() {
@@ -1948,21 +1950,29 @@
   function openStockItemModal() {
     openModal('新增库存配件');
     const body = $('#modal-body');
-    body.appendChild(el('div', 'modal-hint', '新增一行库存（五列都可填；售价/备注可留空，之后用「批量修改」调整）。'));
-    const mk = (ph) => { const i = el('input'); i.placeholder = ph; body.appendChild(i); return i; };
-    const iName = mk('货品名称（必填）');
-    const iQty = mk('库存量（如 40）');
-    const iCost = mk('成本价（如 530）');
-    const iPrice = mk('售价（可留空）');
-    const iNote = mk('备注（可留空）');
-    const iWh = mk('备注（库房）（可留空）');
+    const fields = el('div','stock-fields');
+    body.appendChild(fields);
+    const mk = (label,placeholder) => {
+      const field = el('label','',label);
+      const input = el('input');
+      input.placeholder = placeholder;
+      field.appendChild(input);
+      fields.appendChild(field);
+      return input;
+    };
+    const iName = mk('货品名称','请输入货品名称（必填）');
+    const iQty = mk('库存量','例如 40');
+    const iCost = mk('成本价','例如 530');
+    const iPrice = mk('售价','可留空');
+    const iNote = mk('备注','可留空');
+    const iWh = mk('库房备注','可留空');
     const foot = el('div', 'form-row');
     const bOk = el('button', 'primary', '保存');
     const bCancel = el('button', '', '取消');
     bCancel.onclick = closeModal;
     bOk.onclick = async () => {
       const name = iName.value.trim();
-      if (!name) { alert('请输入货品名称'); return; }
+      if (!name) { WorkUI.notice('请输入货品名称'); return; }
       try {
         await api('POST', '/api/stock-item', {
           action: 'upsert', name: '',
@@ -1970,7 +1980,7 @@
         });
         closeModal();
         loadStock();
-      } catch (e) { alert('保存失败：' + e.message); }
+      } catch (e) { WorkUI.notice('保存失败：' + e.message); }
     };
     foot.appendChild(bOk);
     foot.appendChild(bCancel);
@@ -1989,12 +1999,12 @@
         r.onerror = () => reject(new Error('读取文件失败'));
         r.readAsDataURL(f);
       });
-    } catch (err) { alert(err.message); return; }
+    } catch (err) { WorkUI.notice(err.message); return; }
     try {
       const r = await api('POST', '/api/stock-import', { dataBase64: b64 });
-      alert('导入完成：共 ' + r.total + ' 行（更新 ' + r.updated + '，新增 ' + r.added + '，库存清零 ' + r.zeroed + '）');
+      WorkUI.notice('导入完成：共 ' + r.total + ' 行（更新 ' + r.updated + '，新增 ' + r.added + '，库存清零 ' + r.zeroed + '）');
       loadStock();
-    } catch (err) { alert('导入失败：' + err.message); }
+    } catch (err) { WorkUI.notice('导入失败：' + err.message); }
   }
 
   async function exportStockExcel() {
@@ -2010,7 +2020,7 @@
       document.body.appendChild(a);
       a.click();
       setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
-    } catch (e) { alert('导出失败：' + e.message); }
+    } catch (e) { WorkUI.notice('导出失败：' + e.message); }
   }
 
   // ---------- 应收明细（每人只看自己经手的数据） ----------
@@ -2023,7 +2033,7 @@
     const box = $('#recv-content');
     if (recvData) { renderRecvPage(); refreshRecv(); return; } // 缓存秒开 + 后台静默刷新
     box.innerHTML = '';
-    box.appendChild(el('div', 'modal-hint', '加载中…'));
+    box.appendChild(WorkUI.skeleton());
     try {
       recvData = await api('GET', '/api/receivables');
     recvSel = new Set();
@@ -2278,7 +2288,7 @@
     const f = e.target.files && e.target.files[0];
     e.target.value = '';
     if (!f) return;
-    if (!confirm('导入将清空现有全部应收明细，并替换为该文件的内容（没有经手人的行不会导入）。确定继续？')) return;
+    if (!await WorkUI.ask('覆盖并导入', '导入将清空现有全部应收明细，并替换为该文件的内容（没有经手人的行不会导入）。确定继续？', {danger:true})) return;
     let b64;
     try {
       b64 = await new Promise((resolve, reject) => {
@@ -2287,14 +2297,14 @@
         r.onerror = () => reject(new Error('读取文件失败'));
         r.readAsDataURL(f);
       });
-    } catch (err) { alert(err.message); return; }
+    } catch (err) { WorkUI.notice(err.message); return; }
     try {
       const r = await api('POST', '/api/receivables-import', { dataBase64: b64 });
-      alert('导入完成：共 ' + r.total + ' 行（没有经手人的行已跳过，原有数据已被替换）');
+      WorkUI.notice('导入完成：共 ' + r.total + ' 行（没有经手人的行已跳过，原有数据已被替换）');
       recvClientFilter = '';
       recvFilter = '';
       loadRecv();
-    } catch (err) { alert('导入失败：' + err.message); }
+    } catch (err) { WorkUI.notice('导入失败：' + err.message); }
   }
 
   async function exportRecvExcel() {
@@ -2314,7 +2324,7 @@
       document.body.appendChild(a);
       a.click();
       setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
-    } catch (e) { alert('导出失败：' + e.message); }
+    } catch (e) { WorkUI.notice('导出失败：' + e.message); }
   }
 
   // admin 修改单条应收明细（重新导入会被新文件覆盖）
@@ -2361,7 +2371,7 @@
         });
         closeModal();
         loadRecv();
-      } catch (e) { alert('保存失败：' + e.message); }
+      } catch (e) { WorkUI.notice('保存失败：' + e.message); }
     };
     foot.appendChild(bOk);
     foot.appendChild(bCancel);
@@ -2399,11 +2409,11 @@
       del.setAttribute('aria-label', del.title);
       del.onclick = async (e) => {
         e.stopPropagation();
-        if (!confirm('删除这条历史报价？删除后不可恢复。')) return;
+        if (!await WorkUI.ask('删除报价', '删除这条历史报价？删除后不可恢复。', {danger:true})) return;
         try {
           await api('DELETE', '/api/history/' + encodeURIComponent(h.id));
           loadHistory();
-        } catch (err) { alert(err.message); }
+        } catch (err) { WorkUI.notice(err.message); }
       };
       item.appendChild(del);
       item.tabIndex = 0;
@@ -2429,7 +2439,7 @@
     const box = $('#fav-content');
     if (favData) { renderFavPage(); refreshFav(); return; } // 缓存秒开 + 后台静默刷新
     box.innerHTML = '';
-    box.appendChild(el('div', 'modal-hint', '加载中…'));
+    box.appendChild(WorkUI.skeleton('list'));
     try {
       favData = await api('GET', '/api/bookmarks');
       renderFavPage();
@@ -2497,7 +2507,7 @@
       tr.appendChild(tdUrl);
       // 桌面版：点击链接改为跳默认浏览器（webview 内不打开外链）
       if (isTauriApp) {
-        const openDefault = (e) => { e.preventDefault(); openAppTarget(b.url).catch((err) => alert('打开失败：' + err)); };
+        const openDefault = (e) => { e.preventDefault(); openAppTarget(b.url).catch((err) => WorkUI.notice('打开失败：' + err)); };
         aName.addEventListener('click', openDefault);
         aUrl.addEventListener('click', openDefault);
       }
@@ -2505,11 +2515,11 @@
         const tdOp = el('td', 'col-fav-op');
         const bDel = actionButton('删除', 'remove', 'fav-del danger');
         bDel.onclick = async () => {
-          if (!confirm('删除收藏「' + (b.name || b.url) + '」？')) return;
+          if (!await WorkUI.ask('删除收藏', '删除收藏「' + (b.name || b.url) + '」？', {danger:true})) return;
           try {
             await api('POST', '/api/bookmarks-item', { action: 'delete', id: b.id });
             loadFav();
-          } catch (e) { alert(e.message); }
+          } catch (e) { WorkUI.notice(e.message); }
         };
         tdOp.appendChild(bDel);
         tr.appendChild(tdOp);
@@ -2539,7 +2549,7 @@
           try {
             await api('POST', '/api/bookmarks-item', { action: 'reorder', ids: list.map((x) => x.id) });
           } catch (e2) {
-            alert('保存排序失败：' + e2.message);
+            WorkUI.notice('保存排序失败：' + e2.message);
             loadFav();
           }
         });
@@ -2629,7 +2639,7 @@
         b.visibleTo = Array.isArray(r.visibleTo) ? r.visibleTo : [];
         visBtn.textContent = favVisLabel(b);
         closeModal();
-      } catch (e) { alert(e.message); }
+      } catch (e) { WorkUI.notice(e.message); }
       finally { bOk.disabled = false; }
     };
   }
@@ -2651,14 +2661,14 @@
     bOk.onclick = async () => {
       const name = iName.value.trim();
       const url = iUrl.value.trim();
-      if (!name) { alert('请输入名称'); return; }
-      if (!url) { alert('请输入网址'); return; }
+      if (!name) { WorkUI.notice('请输入名称'); return; }
+      if (!url) { WorkUI.notice('请输入网址'); return; }
       bOk.disabled = true;
       try {
         await api('POST', '/api/bookmarks-item', { action: 'add', item: { name, url } });
         closeModal();
         loadFav();
-      } catch (e) { alert(e.message); }
+      } catch (e) { WorkUI.notice(e.message); }
       finally { bOk.disabled = false; }
     };
   }
@@ -2670,7 +2680,7 @@
     const box = $('#inv-content');
     if (invData) { renderInvPage(); refreshInv(); return; } // 缓存秒开 + 后台静默刷新
     box.innerHTML = '';
-    box.appendChild(el('div', 'modal-hint', '加载中…'));
+    box.appendChild(WorkUI.skeleton());
     try {
       invData = await api('GET', '/api/invoices');
     } catch (e) {
@@ -2762,12 +2772,12 @@
         r.onerror = () => reject(new Error('读取文件失败'));
         r.readAsDataURL(f);
       });
-    } catch (err) { alert(err.message); return; }
+    } catch (err) { WorkUI.notice(err.message); return; }
     try {
       const r = await api('POST', '/api/invoices-import', { dataBase64: b64 });
-      alert('导入完成：本次导入 ' + r.total + ' 行（已完全覆盖原数据）' + (r.dupSkipped ? '，同键重复跳过 ' + r.dupSkipped + ' 行' : ''));
+      WorkUI.notice('导入完成：本次导入 ' + r.total + ' 行（已完全覆盖原数据）' + (r.dupSkipped ? '，同键重复跳过 ' + r.dupSkipped + ' 行' : ''));
       loadInv();
-    } catch (err) { alert('导入失败：' + err.message); }
+    } catch (err) { WorkUI.notice('导入失败：' + err.message); }
   }
 
   // ---------- 应用收藏夹（桌面版：启动本机应用/跳默认浏览器；网页版：协议链接交给系统处理） ----------
@@ -2801,7 +2811,7 @@
     const box = $('#apps-content');
     if (appsData) { renderAppsPage(); refreshApps(); return; } // 缓存秒开 + 后台静默刷新
     box.innerHTML = '';
-    box.appendChild(el('div', 'modal-hint', '加载中…'));
+    box.appendChild(WorkUI.skeleton('list'));
     try {
       appsData = await api('GET', '/api/app-favs');
       renderAppsPage();
@@ -2862,8 +2872,8 @@
       aName.href = 'javascript:void(0)';
       aName.onclick = (e) => {
         e.preventDefault();
-        if (webOnly) { alert('「' + b.name + '」是本机应用，请在桌面版应用里点击启动'); return; }
-        openAppTarget(b.target).catch((err) => alert('启动失败：' + err));
+        if (webOnly) { WorkUI.notice('「' + b.name + '」是本机应用，请在桌面版应用里点击启动'); return; }
+        openAppTarget(b.target).catch((err) => WorkUI.notice('启动失败：' + err));
       };
       tdName.appendChild(aName);
       tr.appendChild(tdName);
@@ -2880,11 +2890,11 @@
         const tdOp = el('td', 'col-fav-op');
         const bDel = actionButton('删除', 'remove', 'fav-del danger');
         bDel.onclick = async () => {
-          if (!confirm('删除应用「' + b.name + '」？')) return;
+          if (!await WorkUI.ask('删除应用', '删除应用「' + b.name + '」？', {danger:true})) return;
           try {
             await api('POST', '/api/app-favs-item', { action: 'delete', id: b.id });
             loadApps();
-          } catch (e) { alert(e.message); }
+          } catch (e) { WorkUI.notice(e.message); }
         };
         tdOp.appendChild(bDel);
         tr.appendChild(tdOp);
@@ -2913,7 +2923,7 @@
           try {
             await api('POST', '/api/app-favs-item', { action: 'reorder', ids: list.map((x) => x.id) });
           } catch (e2) {
-            alert('保存排序失败：' + e2.message);
+            WorkUI.notice('保存排序失败：' + e2.message);
             loadApps();
           }
         });
@@ -2955,7 +2965,7 @@
             const base = String(p).split('\\').pop().replace(/\.(exe|lnk)$/i, '');
             inName.value = base;
           }
-        } catch (e) { alert('打开文件选择器失败：' + e.message); }
+        } catch (e) { WorkUI.notice('打开文件选择器失败：' + e.message); }
       };
       locRow.appendChild(bPick);
     }
@@ -2991,7 +3001,7 @@
         await api('POST', '/api/app-favs-item', { action: 'add', item: { name: inName.value, target: inTarget.value } });
         closeModal();
         loadApps();
-      } catch (e) { alert(e.message); }
+      } catch (e) { WorkUI.notice(e.message); }
     };
   }
 
@@ -3165,7 +3175,7 @@
           prefs = prefs || {};
           prefs[key] = r.value;
           applyPrefs();
-        } catch (e) { cb.checked = !cb.checked; alert(e.message); }
+        } catch (e) { cb.checked = !cb.checked; WorkUI.notice(e.message); }
         finally { cb.disabled = false; }
       };
     };
@@ -3183,7 +3193,7 @@
         prefs = prefs || {};
         prefs.pageOrder = arr;
         applyPageOrder();
-      } catch (e) { alert(e.message); }
+      } catch (e) { WorkUI.notice(e.message); }
     };
     const renderOrd = () => {
       secOrd.innerHTML = '';
@@ -3234,7 +3244,7 @@
       body.appendChild(permTop.head);
       body.appendChild(permTop.sec);
       const secPerm = permTop.sec;
-      secPerm.appendChild(el('div', 'modal-hint', '加载中…'));
+      secPerm.appendChild(WorkUI.skeleton('list',3));
       // 功能权限表（异步填充，不阻塞界面）
       (async () => {
         try {
@@ -3264,7 +3274,7 @@
                   try {
                     const rr = await api('POST', '/api/perms-item', { action: 'set', username: un, key: p.key, value: c.checked });
                     all[un] = rr.keys || [];
-                  } catch (e) { c.checked = !c.checked; alert(e.message); }
+                  } catch (e) { c.checked = !c.checked; WorkUI.notice(e.message); }
                 };
                 l.appendChild(c);
                 l.appendChild(el('span', '', un));
@@ -3297,7 +3307,7 @@
       };
       const renderIoPermSec = (dat) => {
         secIo.innerHTML = '';
-        if (!dat) { secIo.appendChild(el('div', 'modal-hint', '加载出入库数据中…')); return; }
+        if (!dat) { secIo.appendChild(WorkUI.skeleton('list',3)); return; }
         if (!(dat.books || []).length) { secIo.appendChild(el('div', 'modal-hint', '暂无出入库序列号：在「出入库」页上传 Excel 后，这里会按分表列出授权入口。')); return; }
         secIo.appendChild(el('div', 'modal-hint', '各分表单独授权。物流单号还可设置仅查看本人记录。'));
         (dat.books || []).forEach((b) => {
@@ -3341,8 +3351,8 @@
             try {
               await api('POST', '/api/io-item', { action: 'set-names', names });
               if (ioData) ioData.ioNameList = names;
-              alert('已保存：' + names.length + ' 人');
-            } catch (e) { alert(e.message); }
+              WorkUI.notice('已保存：' + names.length + ' 人');
+            } catch (e) { WorkUI.notice(e.message); }
           };
           secNames.appendChild(bNames);
           secNames.appendChild(el('div', 'modal-hint', '勾选的账号会显示在备注下拉框中。仅查看本人记录时，系统按备注中的用户名匹配。'));
@@ -3457,8 +3467,8 @@
             try {
               await api('POST', mail.endpoint, collectCfg());
               if(fPass.value){fPass.value='';fPass.placeholder='已保存（留空=不修改）';}
-              alert('已保存');
-            } catch (e) { alert(e.message); }
+              WorkUI.notice('已保存');
+            } catch (e) { WorkUI.notice(e.message); }
           });
           const bTest = mkMailBtn('✉️ 发送测试邮件', false, async () => {
             bTest.disabled = true;
@@ -3466,8 +3476,8 @@
               await api('POST', mail.endpoint, collectCfg());
               if(fPass.value){fPass.value='';fPass.placeholder='已保存（留空=不修改）';}
               const r = await api('POST', mail.endpoint, { action: 'mail-send', mode: 'test' });
-              alert(r.message || '测试邮件已发送');
-            } catch (e) { alert(e.message); }
+              WorkUI.notice(r.message || '测试邮件已发送');
+            } catch (e) { WorkUI.notice(e.message); }
             bTest.disabled = false;
           });
           const bNow = mkMailBtn('📤 立即备份' + mail.label, false, async () => {
@@ -3611,18 +3621,7 @@
   }, 30000);
   let ioPollVer = new Map(); // sheetId → 上次见到的数据版本
 
-  function ioToast(msg) { // 轻提示：不打断操作，2.6 秒自动消失
-    let t = $('#io-toast');
-    if (!t) {
-      t = el('div', 'io-toast');
-      t.id = 'io-toast';
-      document.body.appendChild(t);
-    }
-    t.textContent = msg;
-    t.classList.add('show');
-    clearTimeout(t._timer);
-    t._timer = setTimeout(() => t.classList.remove('show'), 2600);
-  }
+  function ioToast(msg) { WorkUI.notice(msg); }
 
   // ---------- 业绩报表（admin 导入「经营分析」表；业务员只看自己的行；月到款考核含提成与季度加和） ----------
   let perfData = null;
@@ -3632,7 +3631,7 @@
     const box = $('#perf-content');
     if (perfData) { renderPerfPage(); refreshPerf(); return; } // 缓存秒开 + 后台静默刷新
     box.innerHTML = '';
-    box.appendChild(el('div', 'modal-hint', '加载中…'));
+    box.appendChild(WorkUI.skeleton());
     try {
       perfData = await api('GET', '/api/perf');
       renderPerfPage();
@@ -3768,11 +3767,11 @@
       const bDel = actionButton('删除本次导入', 'remove', 'fav-del danger');
       bDel.title = '删除后所有人都不再看到这批数据';
       bDel.onclick = async () => {
-        if (!confirm('删除「' + im.year + ' 年 ' + im.month + ' 月」这次导入？删除后所有人都不再看到这批数据。')) return;
+        if (!await WorkUI.ask('删除导入记录', '删除「' + im.year + ' 年 ' + im.month + ' 月」这次导入？删除后所有人都不再看到这批数据。', {danger:true})) return;
         try {
           await api('POST', '/api/perf-item', { action: 'delete', id: im.id });
           refreshPerf();
-        } catch (e) { alert(e.message); }
+        } catch (e) { WorkUI.notice(e.message); }
       };
       head.appendChild(bDel);
     }
@@ -3847,9 +3846,9 @@
       const f = fi.files && fi.files[0];
       const year = iYear.value.trim();
       const month = iMonth.value.trim();
-      if (!/^\d{4}$/.test(year)) { alert('年份须为 4 位数字，如 2026'); return; }
-      if (!/^\d{1,2}$/.test(month) || Number(month) < 1 || Number(month) > 12) { alert('月份须为 1-12'); return; }
-      if (!f) { alert('请选择 Excel 文件'); return; }
+      if (!/^\d{4}$/.test(year)) { WorkUI.notice('年份须为 4 位数字，如 2026'); return; }
+      if (!/^\d{1,2}$/.test(month) || Number(month) < 1 || Number(month) > 12) { WorkUI.notice('月份须为 1-12'); return; }
+      if (!f) { WorkUI.notice('请选择 Excel 文件'); return; }
       bOk.disabled = true;
       try {
         const b64 = await new Promise((resolve, reject) => {
@@ -3862,7 +3861,7 @@
         closeModal();
         perfData = null;
         loadPerf();
-      } catch (e) { alert(e.message); }
+      } catch (e) { WorkUI.notice(e.message); }
       finally { bOk.disabled = false; }
     };
     const foot = el('div', 'form-row');
@@ -3892,7 +3891,7 @@
       }).catch(() => {});
       return;
     }
-    body.appendChild(el('div', 'modal-hint', '加载中…'));
+    body.appendChild(WorkUI.skeleton());
     noStockQuery = ''; // 每次打开重置搜索
     try {
       noStockData = await api('GET', '/api/nostock');
@@ -3950,7 +3949,7 @@
           noStockBatch = false;
           noStockData = null; // 重新拉取，回到查看模式
           openNoStockModal();
-        } catch (e) { alert(e.message); }
+        } catch (e) { WorkUI.notice(e.message); }
         finally { bSave.disabled = false; }
       };
       const bCancel = el('button', '', '取消');
@@ -4081,7 +4080,7 @@
     const box = $('#todo-content');
     if (todoData) { renderTodoPage(); refreshTodos(); return; }
     box.innerHTML = '';
-    box.appendChild(el('div', 'modal-hint', '加载中…'));
+    box.appendChild(WorkUI.skeleton('list'));
     try {
       todoData = await api('GET', '/api/todos');
       renderTodoPage();
@@ -4142,7 +4141,7 @@
         inp.value = '';
         todoView = 'active';
         refreshTodos();
-      } catch (e) { alert(e.message); }
+      } catch (e) { WorkUI.notice(e.message); }
     };
     bAdd.onclick = add;
     inp.onkeydown = (e) => { if (e.key === 'Enter') add(); };
@@ -4233,7 +4232,7 @@
           renderTodoPage();
           api('POST', '/api/todo-item', { action: 'done', id: t.id, value: t.done })
             .then(() => refreshTodos())
-            .catch((e) => { t.done = prevDone; t.doneAt = prevDoneAt; renderTodoPage(); alert('保存失败：' + e.message); });
+            .catch((e) => { t.done = prevDone; t.doneAt = prevDoneAt; renderTodoPage(); WorkUI.notice('保存失败：' + e.message); });
         };
         row.appendChild(check);
         const bodyDiv = el('div', 'todo-body');
@@ -4243,14 +4242,14 @@
         row.appendChild(bodyDiv);
         const del = el('button', 'todo-del', '×');
         del.title = '删除';
-        del.onclick = () => {
-          if (isDone && !confirm('确定删除这条完成记录吗？')) return;
+        del.onclick = async () => {
+          if (isDone && !await WorkUI.ask('删除记录', '确定删除这条完成记录吗？', {danger:true})) return;
           const idx = all.indexOf(t);
           if (idx >= 0) all.splice(idx, 1); // 乐观删除：先从本地移除立即重绘
           renderTodoPage();
           api('POST', '/api/todo-item', { action: 'delete', id: t.id })
             .then(() => refreshTodos())
-            .catch((e) => { if (idx >= 0) all.splice(Math.min(idx, all.length), 0, t); renderTodoPage(); alert('删除失败：' + e.message); });
+            .catch((e) => { if (idx >= 0) all.splice(Math.min(idx, all.length), 0, t); renderTodoPage(); WorkUI.notice('删除失败：' + e.message); });
         };
         if (personal || d.isAdmin || (!isDone && t.by === d.username)) row.appendChild(del);
         listEl.appendChild(row);
@@ -4292,7 +4291,7 @@
           stopIoLockHeartbeat();
           ioEdit = null;
           renderIoPage();
-          alert('编辑权已失效：' + e.message);
+          WorkUI.notice('编辑权已失效：' + e.message);
         }
         // 网络抖动忽略：锁 10 分钟才过期，下个心跳会继续
       }
@@ -4301,8 +4300,8 @@
   function ioReleaseLock(sheetId) { // 后台释放（失败静默：锁 10 分钟自动过期兜底）
     api('POST', '/api/io-item', { action: 'lock', sheetId, op: 'release' }).catch(() => {});
   }
-  function exitIoEdit(confirmFirst) { // 取消/离开编辑：释放锁并回浏览模式
-    if (confirmFirst && ioEdit && IoGrid.hasChanges(ioEdit) && !confirm('有未保存的修改，确定放弃并退出？')) return;
+  async function exitIoEdit(confirmFirst) { // 取消/离开编辑：释放锁并回浏览模式
+    if (confirmFirst && ioEdit && IoGrid.hasChanges(ioEdit) && !await WorkUI.ask('放弃修改', '有未保存的修改，确定放弃并退出？', {danger:true})) return;
     const sheetId = ioEdit && ioEdit.sheetId;
     if (ioEdit) IoGrid.forget(ioEdit);
     ioWin = ioWin.returnTo || {sheetId:'', rows:[]};
@@ -4628,7 +4627,7 @@
       renderIoPage(); refreshIo(); return;
     } // 缓存秒开 + 后台静默刷新
     box.innerHTML = '';
-    box.appendChild(el('div', 'modal-hint', '加载中…'));
+    box.appendChild(WorkUI.skeleton());
     try {
       const account = me;
       const data = await api('GET', '/api/io');
@@ -4962,7 +4961,7 @@
     const bGo=actionButton('开始上传','upload','primary'); bGo.disabled=true;
     const act=el('div','io-upload-actions');
     const bCancel=actionButton('取消','close');
-    bCancel.onclick=()=>{if(busy&&!confirm('停止本次上传？已经保存的分表将保留，正在提交的分表可能仍会完成。'))return;closeModal();};
+    bCancel.onclick=async()=>{if(busy&&!await WorkUI.ask('停止上传', '停止本次上传？已经保存的分表将保留，正在提交的分表可能仍会完成。', {danger:true}))return;closeModal();};
     act.append(bCancel,bGo);panel.appendChild(act);
     let busy = false;
     let session=null;
@@ -5114,7 +5113,7 @@
           session.replaced=session.replaced||!!done.replaced;session.totalRows+=done.rows;
           session.sheets[session.index]=null;session.index++;session.entry=null;progress.value=session.index;
         }
-        alert('已上传到「'+session.serial+'」：'+session.sheets.length+' 个分表 / '+session.totalRows+' 行'+(session.replaced?'（同名分表已更新，权限名单保留；未上传的分表不受影响）':'（新建）'));
+        WorkUI.notice('已上传到「'+session.serial+'」：'+session.sheets.length+' 个分表 / '+session.totalRows+' 行'+(session.replaced?'（同名分表已更新，权限名单保留；未上传的分表不受影响）':'（新建）'));
         closeModal();
         ioBookId = '';
         ioSheetId = '';
@@ -5167,10 +5166,11 @@
       ioWin = { sheetId: '', rows: [] };
     }
     const context = ioWin.context;
-    const confirmLeaveEdit = () => {
+    const confirmLeaveEdit = async () => {
       if (ioSaving || ioEntering) return false;
       if (!ioEdit) return true;
-      if (IoGrid.hasChanges(ioEdit) && !confirm('有未保存的修改，确定放弃并切换？')) return false;
+      if (IoGrid.hasChanges(ioEdit) && !await WorkUI.ask('放弃并切换', '有未保存的修改，确定放弃并切换？', {danger:true})) return false;
+      if (!ioEdit) return false;
       IoGrid.forget(ioEdit);
       const sid = ioEdit.sheetId;
       ioEdit = null;
@@ -5182,8 +5182,8 @@
     if (book) {
       (book.sheets || []).forEach((s) => {
         const t = el('button', 'price-tab' + (s.id === ioSheetId ? ' active' : ''), s.name);
-        t.onclick = () => {
-          if (s.id === ioSheetId || !confirmLeaveEdit()) return;
+        t.onclick = async () => {
+          if (s.id === ioSheetId || !await confirmLeaveEdit()) return;
           ioQuery = ''; ioPage = 0; ioTodayOnly = false; clearTimeout(ioTimer);
           ioSheetId = s.id;
           ioWin = { sheetId: '', from: 0, total: 0, rows: [], loading: false, capReached: false, err: '' };
@@ -5200,8 +5200,8 @@
         if (b.id === ioBookId) op.selected = true;
         sel.appendChild(op);
       });
-      sel.onchange = () => {
-        if (!confirmLeaveEdit()) { sel.value = ioBookId; return; }
+      sel.onchange = async () => {
+        if (!await confirmLeaveEdit()) { sel.value = ioBookId; return; }
         ioQuery = ''; ioPage = 0; ioTodayOnly = false; clearTimeout(ioTimer);
         ioBookId = sel.value;
         ioSheetId = '';
@@ -5269,7 +5269,8 @@
             if (!current()) return;
             const data = result.data;
             if (data.version !== r.version || data.total !== Number(sheet.rowCount)) throw new Error('分表内容发生变化，请刷新后重试');
-            const session = IoGrid.createDraft(sheet, me.username, API, !!ioData.supportsRowEdits);
+            const session = await IoGrid.createDraft(sheet, me.username, API, !!ioData.supportsRowEdits);
+            if (!session || !current()) return;
             let windowData = data;
             const anchor = context?.idx ?? session.anchor ?? visible;
             if (!context && anchor != null) {
@@ -5290,7 +5291,7 @@
             startIoLockHeartbeat(sheet);
             renderIoPage();
           } catch (e) {
-            if (current()) { alert(e.message); refresh = true; }
+            if (current()) { WorkUI.notice(e.message); refresh = true; }
           } finally {
             if (locked && me === account) ioReleaseLock(sheet.id);
             if (ioEntering === job) ioEntering = null;
@@ -5336,14 +5337,14 @@
       const bDelSheet = actionButton('删除分表', 'remove', 'danger');
       bDelSheet.disabled = bPerm.disabled = !!(editing || ioSaving || ioEntering);
       bDelSheet.onclick = async () => {
-        if (!confirm('确定删除分表「' + sheet.name + '」吗？（不可恢复）')) return;
+        if (!await WorkUI.ask('删除分表', '确定删除分表「' + sheet.name + '」吗？（不可恢复）', {danger:true})) return;
         try {
           await api('POST', '/api/io-item', { action: 'delete-sheet', sheetId: sheet.id });
           dropIoCache(sheet.id);
           ioSheetId = '';
           ioWin = { sheetId: '', from: 0, total: 0, rows: [], loading: false, capReached: false, err: '' };
           refreshIo();
-        } catch (e) { alert(e.message); }
+        } catch (e) { WorkUI.notice(e.message); }
       };
       subBar.appendChild(bDelSheet);
       bPerm.title = '设置当前分表的查看和编辑权限';
@@ -5392,7 +5393,7 @@
     const wrap = el('div', 'io-table-wrap');
     box.appendChild(wrap);
     if (!windowReady) {
-      wrap.appendChild(el('div', 'modal-hint', ioWin.err ? ('加载失败：' + ioWin.err) : '查询中…'));
+      wrap.appendChild(ioWin.err ? el('div','modal-hint','加载失败：'+ioWin.err) : WorkUI.skeleton());
       return;
     }
     const cols = ioDisplayColumns(sheet.name, sheet.columns || []);
@@ -5498,8 +5499,8 @@
     const { updates, deletes, inserts } = payload;
     const pending = updates.length + deletes.length + inserts.length;
     if (!pending) { exitIoEdit(false); return; }
-    if (Math.max(updates.length, deletes.length, inserts.length) > 1000) return alert('每次新增、修改、删除各限 1000 行，请分批保存');
-    if (inserts.some(i => i.values.some(v => String(v).length > 500))) return alert('单元格最多 500 字，请检查后保存');
+    if (Math.max(updates.length, deletes.length, inserts.length) > 1000) return WorkUI.notice('每次新增、修改、删除各限 1000 行，请分批保存');
+    if (inserts.some(i => i.values.some(v => String(v).length > 500))) return WorkUI.notice('单元格最多 500 字，请检查后保存');
     const box = $('#io-content');
     const btn = box.querySelector('.io-edit-btn');
     const oldLabel = [...btn.childNodes];
@@ -5518,7 +5519,8 @@
         let result = await send();
         if (!current()) return;
         if (result.duplicates) {
-          if (!confirm('本分表有 ' + result.count + ' 个重复 SN：' + result.duplicates.join('、') + '。仍要保存吗？')) return;
+          if (!await WorkUI.ask('仍要保存', '本分表有 ' + result.count + ' 个重复 SN：' + result.duplicates.join('、') + '。仍要保存吗？')) return;
+          if (!current()) return;
           session.acceptDuplicateSN = true;
           IoGrid.persist(session);
           result = await send();
@@ -5558,8 +5560,8 @@
         ioData = null;
         dropIoCache(sheet.id);
         loadIo();
-        alert('保存中止：' + e.message + '。请核对原表，旧版本草稿不会覆盖新数据。');
-      } else alert('保存失败：' + e.message + '。本次修改仍在编辑界面。');
+        WorkUI.notice('保存中止：' + e.message + '。请核对原表，旧版本草稿不会覆盖新数据。');
+      } else WorkUI.notice('保存失败：' + e.message + '。本次修改仍在编辑界面。');
     } finally {
       if (current()) {
         ioSaving = null;
@@ -5650,7 +5652,7 @@
         closeModal();
         if (fromSettings) { reopenSettingsIo = true; openSettingsModal(); }
         else renderIoPage();
-      } catch (e) { alert(e.message); }
+      } catch (e) { WorkUI.notice(e.message); }
     };
     const bBack = fromSettings ? actionButton('返回设置', 'back', 'io-mail-btn') : el('button', 'io-mail-btn', '取消');
     bBack.onclick = () => {
@@ -5729,7 +5731,7 @@
       a.download='款项统计_'+new Date(Date.now()+28800000).toISOString().slice(0,10)+'.xlsx';
       document.body.appendChild(a);a.click();a.remove();
       setTimeout(()=>URL.revokeObjectURL(a.href),60000);
-    } catch(e){if(current())alert('导出失败：'+e.message);}
+    } catch(e){if(current())WorkUI.notice('导出失败：'+e.message);}
     finally {
       if(payExportJob===job)cancelPayExport();
       button.disabled=false;button.lastChild.nodeValue='导出 Excel';
@@ -5740,7 +5742,7 @@
     const box = $('#pay-content');
     if (payData) { renderPayPage(); refreshPayments(); return; }
     box.innerHTML = '';
-    box.appendChild(el('div', 'modal-hint', '加载中…'));
+    box.appendChild(WorkUI.skeleton());
     try {
       payData = await api('GET', '/api/payments');
       renderPayPage();
@@ -5780,12 +5782,12 @@
         bSave.disabled = true;
         try {
           const r = await api('POST', '/api/payment-item', { action: 'batch', rows: payEditRows });
-          alert('已保存 ' + r.count + ' 行');
+          WorkUI.notice('已保存 ' + r.count + ' 行');
           payBatch = false;
           payEditRows = null;
           payData = null;
           loadPayments();
-        } catch (e) { alert(e.message); }
+        } catch (e) { WorkUI.notice(e.message); }
         finally { bSave.disabled = false; }
       };
       const bCancel = el('button', '', '取消');
@@ -5891,7 +5893,7 @@
     const box = $('#dispatch-content');
     if (dispatchData) { renderDispatchPage(); refreshDispatch(); return; } // 缓存秒开 + 后台静默刷新
     box.innerHTML = '';
-    box.appendChild(el('div', 'modal-hint', '加载中…'));
+    box.appendChild(WorkUI.skeleton());
     try {
       dispatchData = await api('GET', '/api/dispatch');
       renderDispatchPage();
@@ -5984,7 +5986,7 @@
             try {
               await api('POST', '/api/dispatch-item', { action: 'approve', id: it.id, value: val });
               loadDispatch();
-            } catch (e) { alert(e.message); loadDispatch(); }
+            } catch (e) { WorkUI.notice(e.message); loadDispatch(); }
           };
           return b;
         };
@@ -6008,11 +6010,11 @@
         const bDel = actionButton('', 'remove', 'fav-del danger');
         bDel.title = own ? '删除自己的申请' : '管理员删除';
         bDel.onclick = async () => {
-          if (!confirm('删除「' + it.by + '」在 ' + it.date + ' 的外派申请？')) return;
+          if (!await WorkUI.ask('删除申请', '删除「' + it.by + '」在 ' + it.date + ' 的外派申请？', {danger:true})) return;
           try {
             await api('POST', '/api/dispatch-item', { action: 'delete', id: it.id });
             loadDispatch();
-          } catch (e) { alert(e.message); }
+          } catch (e) { WorkUI.notice(e.message); }
         };
         tdOp.appendChild(bDel);
       }
@@ -6076,7 +6078,7 @@
         else await api('POST', '/api/dispatch-item', { action: 'add', item: payload });
         closeModal();
         loadDispatch();
-      } catch (e) { alert(e.message); }
+      } catch (e) { WorkUI.notice(e.message); }
     };
   }
 
@@ -6135,7 +6137,7 @@
         if (visBtn) visBtn.lastChild.nodeValue = '客户/地址可见性：' + (n ? n + ' 人可见' : '所有人可见');
         closeModal();
         loadDispatch();
-      } catch (e) { alert(e.message); }
+      } catch (e) { WorkUI.notice(e.message); }
     };
   }
 
@@ -6181,12 +6183,12 @@
       bDel.textContent = '删除';
       bDel.title = '删除这条申请（含已过期的），删除后不可恢复';
       bDel.onclick = async () => {
-        if (!confirm('删除「' + it.by + '」在 ' + it.date + ' 的外派申请？删除后不可恢复。')) return;
+        if (!await WorkUI.ask('删除申请', '删除「' + it.by + '」在 ' + it.date + ' 的外派申请？删除后不可恢复。', {danger:true})) return;
         try {
           await api('POST', '/api/dispatch-item', { action: 'delete', id: it.id });
           await refreshDispatchHistory(); // 重新拉取并重渲染本弹窗
           loadDispatch(); // 若删的是未过期条目，主列表同步
-        } catch (e) { alert(e.message); }
+        } catch (e) { WorkUI.notice(e.message); }
       };
       tdOp.appendChild(bDel);
       tr.appendChild(tdOp);
@@ -6201,7 +6203,7 @@
     const body = $('#modal-body');
     body.appendChild(el('div', 'modal-hint', '所有外派申请的存档（含已过期从列表自动消失的），按日期从近到远排列；可删除单条。'));
     if (dispatchHistory) { renderDispatchHistoryBody(body); refreshDispatchHistory(); return; } // 预取缓存秒开
-    body.appendChild(el('div', 'modal-hint', '加载中…'));
+    body.appendChild(WorkUI.skeleton());
     try {
       dispatchHistory = await api('GET', '/api/dispatch-history');
     } catch (e) {
@@ -6285,7 +6287,7 @@
     const zone = el('div');
     const bGo = actionButton('查询', 'find', 'btn-query');
     bGo.onclick = () => {
-      if (inFrom.value && inTo.value && inFrom.value > inTo.value) { alert('起始日期不能晚于结束日期'); return; }
+      if (inFrom.value && inTo.value && inFrom.value > inTo.value) { WorkUI.notice('起始日期不能晚于结束日期'); return; }
       renderDispatchStatsContent(zone, inFrom.value, inTo.value);
     };
     rangeRow.appendChild(bGo);
@@ -6308,7 +6310,7 @@
     const box = $('#price-content');
     if (priceData && priceData.length) { renderPricePage(); refreshPrice(); return; } // 缓存秒开 + 后台静默刷新
     box.innerHTML = '';
-    box.appendChild(el('div', 'modal-hint', '加载中…'));
+    box.appendChild(WorkUI.skeleton());
     try {
       const r = await api('GET', '/api/catalog');
       priceData = r.machines || [];
@@ -6416,20 +6418,20 @@
     try {
       await api('POST', '/api/machine', { action: 'reorder', order: ids });
       await loadPriceData();
-    } catch (e) { alert(e.message); }
+    } catch (e) { WorkUI.notice(e.message); }
   }
 
   // 删除机型（仅在线新增的机型；内置机型后端会拒绝）
   async function deleteMachine() {
     const m = (priceData || []).find((x) => x.id === priceMachineId);
     if (!m) return;
-    if (!confirm('删除机型「' + m.family + '」？\n其配件、改价记录、选型规则将一并删除，且不可恢复。')) return;
+    if (!await WorkUI.ask('删除机型', '删除机型「' + m.family + '」？\n其配件、改价记录、选型规则将一并删除，且不可恢复。', {danger:true})) return;
     try {
       await api('DELETE', '/api/machine/' + encodeURIComponent(m.id));
       priceTotalMode = false;
       priceMachineId = null;
       await loadPriceData();
-    } catch (e) { alert(e.message); }
+    } catch (e) { WorkUI.notice(e.message); }
   }
 
   // 查看/编辑机型选型规则（报价原则）：手动编辑或导入 md/txt 文件
@@ -6460,7 +6462,7 @@
       reader.onload = () => {
         const text = String(reader.result || '');
         if (text.indexOf('\u0000') !== -1) {
-          alert('这个文件看起来是二进制格式（doc/docx）。请先用 Word/WPS「另存为 → 纯文本(.txt)」再导入。');
+          WorkUI.notice('这个文件看起来是二进制格式（doc/docx）。请先用 Word/WPS「另存为 → 纯文本(.txt)」再导入。');
           return;
         }
         // 追加而不是替换：新内容粘在原有规则后面，管理员可再手动编辑后保存
@@ -6490,7 +6492,7 @@
         await api('POST', '/api/machine', { action: 'rules', id: m.id, rulesMd: ta.value });
         closeModal();
         await loadPriceData();
-      } catch (e) { alert(e.message); }
+      } catch (e) { WorkUI.notice(e.message); }
     };
   }
 
@@ -6544,7 +6546,7 @@
         });
         closeModal();
         await loadPriceData();
-      } catch (e) { alert(e.message); }
+      } catch (e) { WorkUI.notice(e.message); }
     };
   }
 
@@ -6574,7 +6576,7 @@
         await api('POST', '/api/machine', { action: 'rename', id: m.id, name: inName.value });
         closeModal();
         await loadPriceData();
-      } catch (e) { alert(e.message); }
+      } catch (e) { WorkUI.notice(e.message); }
     };
   }
 
@@ -6691,15 +6693,15 @@
     bAll.onclick = () => { sourceItems().forEach((i) => checked.add(i.name)); renderList(); };
     bNone.onclick = () => { checked.clear(); renderList(); };
     bGo.onclick = async () => {
-      if (!checked.size) { alert('请先勾选要导入的配件'); return; }
+      if (!checked.size) { WorkUI.notice('请先勾选要导入的配件'); return; }
       try {
         const r = await api('POST', '/api/catalog-items-import', {
           machine: target, source: sel.value, names: Array.from(checked),
         });
         closeModal();
         await loadPriceData();
-        alert('导入完成：' + r.imported + ' 个' + (r.skipped && r.skipped.length ? '，跳过 ' + r.skipped.length + ' 个（目标机型已有同名或来源缺失）' : ''));
-      } catch (e) { alert(e.message); }
+        WorkUI.notice('导入完成：' + r.imported + ' 个' + (r.skipped && r.skipped.length ? '，跳过 ' + r.skipped.length + ' 个（目标机型已有同名或来源缺失）' : ''));
+      } catch (e) { WorkUI.notice(e.message); }
     };
     renderList();
   }
@@ -6724,7 +6726,7 @@
       const nameChanged = newName !== orig;
       const priceChanged = normPrice(e.price) !== normPrice(cur.price);
       if (!nameChanged && !priceChanged) continue;
-      if (!newName) { alert('配件名不能为空（' + orig + '），请填好再保存'); return; }
+      if (!newName) { WorkUI.notice('配件名不能为空（' + orig + '），请填好再保存'); return; }
       changes.push({
         oldName: orig,
         item: {
@@ -6742,29 +6744,29 @@
     const deletions = isTotal && priceBatch.deletions ? Array.from(priceBatch.deletions) : [];
     if (!changes.length && !deletions.length) { priceBatch = null; renderPriceTable(); return; }
     if (deletions.length) {
-      if (!confirm('将保存 ' + changes.length + ' 条修改，并删除 ' + deletions.length +
+      if (!await WorkUI.ask('保存并删除', '将保存 ' + changes.length + ' 条修改，并删除 ' + deletions.length +
         ' 个配件：\n' + deletions.join('、') +
-        '\n\n⚠️ 各机型里的同名配件将一并删除，且不可恢复。确定？')) return;
+        '\n\n⚠️ 各机型里的同名配件将一并删除，且不可恢复。确定？', {danger:true})) return;
     }
     try {
       if (machineId) await api('POST', '/api/catalog-items-batch', { machine: machineId, changes });
       else await api('POST', '/api/total-items-batch', { changes, deletions });
       priceBatch = null;
       await loadPriceData();
-    } catch (e) { alert(e.message); }
+    } catch (e) { WorkUI.notice(e.message); }
   }
 
   // 机型内批量删除：仅从本机型移除所选配件，总表与其他机型完全不受影响
   async function confirmMachineDeletes(m) {
     const names = Array.from(priceBatch.deletions);
-    if (!names.length) { alert('还没有标记要删除的配件：点每行的「删除」先标记'); return; }
-    if (!confirm('将从机型「' + m.family + '」移除 ' + names.length + ' 个配件：\n' + names.join('、') +
-      '\n\n仅影响本机型；总表与其他机型不受影响。确定？')) return;
+    if (!names.length) { WorkUI.notice('还没有标记要删除的配件：点每行的「删除」先标记'); return; }
+    if (!await WorkUI.ask('移除配件', '将从机型「' + m.family + '」移除 ' + names.length + ' 个配件：\n' + names.join('、') +
+      '\n\n仅影响本机型；总表与其他机型不受影响。确定？', {danger:true})) return;
     try {
       await api('POST', '/api/catalog-items-batch', { machine: m.id, deletions: names });
       priceBatch = null;
       await loadPriceData();
-    } catch (e) { alert(e.message); }
+    } catch (e) { WorkUI.notice(e.message); }
   }
 
   // 管理员配件增删改（持久生效）：LLM 报价、价格表、校验统一使用生效目录。isTotal=true 时操作总表。
@@ -6834,16 +6836,16 @@
       if (isTotal) {
         // 客户端先行校验：空名 / 与总表重复，直接弹窗拒绝，不发请求
         const nm = inName.value.trim();
-        if (!nm) { alert('配件名不能为空，请填写名称'); return; }
+        if (!nm) { WorkUI.notice('配件名不能为空，请填写名称'); return; }
         if ((!isEdit || nm !== item.name) && priceTotal.some((t) => t.name === nm)) {
-          alert('总表中已有同名配件：「' + nm + '」。\n请换一个名字，或直接编辑那个配件。');
+          WorkUI.notice('总表中已有同名配件：「' + nm + '」。\n请换一个名字，或直接编辑那个配件。');
           return;
         }
       }
       let attrs = null;
       const attrsRaw = inAttrs.value.trim();
       if (attrsRaw) {
-        try { attrs = JSON.parse(attrsRaw); } catch (e) { alert('附加参数不是合法 JSON'); return; }
+        try { attrs = JSON.parse(attrsRaw); } catch (e) { WorkUI.notice('附加参数不是合法 JSON'); return; }
       }
       const payload = {
         machine: machineId,
@@ -6864,26 +6866,26 @@
         closeModal();
         await loadPriceData();
       } catch (err) {
-        alert(err.message);
+        WorkUI.notice(err.message);
       }
     };
   }
 
   async function deleteCatalogItem(machineId, item, isTotal) {
     if (isTotal) {
-      if (!confirm('从总表删除「' + item.name + '」？\n⚠️ 所有机型里的同名配件将一并删除，且不可恢复！')) return;
+      if (!await WorkUI.ask('删除配件', '从总表删除「' + item.name + '」？\n⚠️ 所有机型里的同名配件将一并删除，且不可恢复！', {danger:true})) return;
       try {
         await api('DELETE', '/api/total-item/' + encodeURIComponent(item.name));
         await loadPriceData();
-      } catch (e) { alert(e.message); }
+      } catch (e) { WorkUI.notice(e.message); }
       return;
     }
-    if (!confirm('删除配件「' + item.name + '」？删除立即生效并同步给所有用户（AI 也不再选用它）。')) return;
+    if (!await WorkUI.ask('删除配件', '删除配件「' + item.name + '」？删除立即生效并同步给所有用户（AI 也不再选用它）。', {danger:true})) return;
     try {
       await api('DELETE', '/api/catalog-item/' + encodeURIComponent(machineId) + '/' + encodeURIComponent(item.name));
       await loadPriceData();
     } catch (err) {
-      alert(err.message);
+      WorkUI.notice(err.message);
     }
   }
 
@@ -6892,8 +6894,8 @@
     try {
       const r = await api('POST', '/api/total-sync');
       await loadPriceData();
-      alert(r.added ? '已把 ' + r.added + ' 个新配件加入总表' : '总表已是最新（没有需要新增的配件）');
-    } catch (e) { alert(e.message); }
+      WorkUI.notice(r.added ? '已把 ' + r.added + ' 个新配件加入总表' : '总表已是最新（没有需要新增的配件）');
+    } catch (e) { WorkUI.notice(e.message); }
   }
 
   // 总表视图：所有已知配件的价格基准。改总表价 → 所有机型同名配件的报价同步使用总表价。
@@ -7141,8 +7143,17 @@
   function openModal(title, wide) {
     cancelIoExport();
     cancelIoUpload();
-    $('#modal-box').classList.remove('settings-dialog');
-    $('#modal-title').textContent = title;
+    $('#modal-box').classList.remove('settings-dialog','account-dialog');
+    const titleNode = $('#modal-title');
+    titleNode.textContent = title;
+    if (title !== '设置' && !title.startsWith('分表权限 · ')) {
+      const kind = /密码|安全/.test(title) ? 'key' : /账号|可见/.test(title) ? 'people' :
+        /导入|上传/.test(title) ? 'upload' : /导出/.test(title) ? 'download' :
+        /新增|添加/.test(title) ? 'add' : /历史/.test(title) ? 'history' :
+        /统计/.test(title) ? 'report' : 'edit';
+      titleNode.prepend(actionIcon(kind));
+    }
+    $('#modal-body').scrollTop = 0;
     $('#modal-body').innerHTML = '';
     $('#modal-box').classList.toggle('modal-wide', !!wide); // 账号管理等宽弹窗
     $('#modal-mask').classList.remove('hidden');
@@ -7222,115 +7233,219 @@
     body.appendChild(buildQuoteCard(quoteFromHistory(h)));
   }
 
-  async function openAdminModal() {
-    openModal('账号管理', true); // 加宽弹窗：容纳岗位下拉 + 四个操作按钮 + 登录统计
-    const body = $('#modal-body');
+  // The action list stays within the current dialog. Close on scroll or outside click.
+  function accountActions(user,refresh) {
+    const name=user.username;
+    const cell=el('td','account-ops');
+    const toggle=el('button','account-more','•••');
+    toggle.setAttribute('aria-label',name+' 的账号操作');
+    toggle.setAttribute('aria-expanded','false');
+    const menu=el('div','account-menu');
+    menu.hidden=true;
+    cell.append(toggle,menu);
+    function dismiss() {
+      menu.hidden=true;
+      toggle.setAttribute('aria-expanded','false');
+      document.removeEventListener('pointerdown',outside,true);
+      document.removeEventListener('focusin',outside,true);
+      document.removeEventListener('scroll',dismiss,true);
+      window.removeEventListener('resize',dismiss);
+    }
+    function outside(e){ if(!cell.contains(e.target))dismiss(); }
+    toggle.onclick=()=>{
+      if(!menu.hidden)return dismiss();
+      menu.hidden=false;
+      toggle.setAttribute('aria-expanded','true');
+      const r=toggle.getBoundingClientRect();
+      menu.style.left=Math.max(8,r.right-menu.offsetWidth)+'px';
+      menu.style.top=(r.bottom+menu.offsetHeight+10>innerHeight?Math.max(8,r.top-menu.offsetHeight-5):r.bottom+5)+'px';
+      document.addEventListener('pointerdown',outside,true);
+      document.addEventListener('focusin',outside,true);
+      document.addEventListener('scroll',dismiss,true);
+      window.addEventListener('resize',dismiss);
+      menu.firstElementChild.focus({preventScroll:true});
+    };
+    cell.onkeydown=e=>{
+      if(e.key==='Escape'&&!menu.hidden){e.stopPropagation();dismiss();toggle.focus();}
+    };
+    function option(label,icon,fn) {
+      const button=actionButton(label,icon);
+      button.onclick=async()=>{
+        dismiss();
+        toggle.focus({preventScroll:true});
+        try { await fn(); } catch(e){WorkUI.notice(e.message);}
+      };
+      menu.appendChild(button);
+      return button;
+    }
+    option('重设密码','key',()=>openResetPassModal(name));
+    option('清零登录','refresh',async()=>{
+      if(!await WorkUI.ask('清零登录统计','清除「'+name+'」的登录次数和最近登录时间？AI 用量不受影响。',{danger:true}))return;
+      await api('POST','/api/users-login-reset',{username:name});
+      refresh();
+    });
+    if(name!==me.username) {
+      option('模拟登录','eye',async()=>{
+        if(!await WorkUI.ask('模拟登录','以「'+name+'」的身份查看系统？'))return;
+        const result=await api('POST','/api/users-impersonate',{username:name});
+        const url=location.pathname+'?imp='+encodeURIComponent(result.token);
+        if(isTauriApp) location.href=url;
+        else if(!window.open(url,'_blank')) WorkUI.notice('浏览器已拦截新窗口，请允许本站打开弹窗。');
+      });
+      option('删除账号','remove',async()=>{
+        if(!await WorkUI.ask('删除账号','确认删除「'+name+'」？该账号将立即失去权限，历史报价也将一并删除。',{danger:true}))return;
+        await api('DELETE','/api/users/'+encodeURIComponent(name));
+        refresh();
+      }).classList.add('danger');
+    }
+    return cell;
+  }
 
-    const form = el('div', 'form-row');
-    const inUser = el('input'); inUser.placeholder = '新账号（2-32位）';
-    const inPass = el('input'); inPass.type = 'password'; inPass.placeholder = '初始密码（至少6位）';
-    const btnAdd = actionButton('添加账号', 'add');
-    form.appendChild(inUser); form.appendChild(inPass); form.appendChild(btnAdd);
-    body.appendChild(form);
-    const hint = el('div', 'modal-hint', '权限管理：请在「设置 → 功能权限管理」里按功能勾选每个账号的可用权限（管理员始终全部可用）。岗位名只是历史模板标签，不再决定权限。删除规则：admin 可以删除任何人（历史报价一并删除），唯独不能删除自己。');
-    body.appendChild(hint);
-
-    const note=el('div','modal-hint','AI 用量从新版后端启用后累计，含报价、复核及图片识别。按工作日分时价格估算，旧版 chat 按 Flash 估算。节假日及实际扣费以 DeepSeek 账单为准。');
-    body.appendChild(note);
-    const listBox = el('div');
-    body.appendChild(listBox);
-
+  function openAdminModal() {
+    openModal('账号管理',true);
+    $('#modal-box').classList.add('account-dialog');
+    const body=$('#modal-body');
+    const panel=el('section','account-panel');
+    const stats=el('div','account-stats');
+    function metric(title,icon) {
+      const tile=el('div','account-metric');
+      const value=el('strong','','—');
+      tile.append(actionIcon(icon),el('span','',title),value);
+      stats.appendChild(tile);
+      return value;
+    }
+    const total=metric('账号总数','people');
+    const today=metric('今日登录人数','history');
+    const cost=metric('累计 AI 费用（估算）','report');
+    const toolbar=el('div','account-tools');
+    const search=el('input','account-search');
+    search.type='search';search.placeholder='搜索账号或岗位';
+    search.setAttribute('aria-label',search.placeholder);
+    const showForm=actionButton('添加账号','add','primary');
+    showForm.classList.remove('ui-report');
+    showForm.setAttribute('aria-expanded','false');
+    toolbar.append(search,showForm);
+    const form=el('form','account-form');
+    form.hidden=true;
+    const inUser=el('input');
+    inUser.placeholder='新账号（2 至 32 位）';
+    inUser.autocomplete='off';
+    const inPass=el('input');
+    inPass.type='password';
+    inPass.autocomplete='new-password';
+    inPass.placeholder='初始密码（至少 10 位）';
+    for(const field of [inUser,inPass])field.setAttribute('aria-label',field.placeholder);
+    const add=el('button','ui-action primary','确认添加');
+    const cancel=el('button','ui-action','取消');
+    cancel.type='button';
+    form.append(inUser,inPass,add,cancel,el('div','modal-hint','密码须包含大小写字母、数字和符号。新账号首次登录时需修改密码。'));
+    function setOpen(open) {
+      form.hidden=!open;
+      showForm.setAttribute('aria-expanded',String(open));
+      if(open)inUser.focus();
+      else {inPass.value='';showForm.focus({preventScroll:true});}
+    }
+    showForm.onclick=()=>setOpen(form.hidden);
+    cancel.onclick=()=>setOpen(false);
+    const list=el('div','account-list');
+    const hint=el('div','modal-hint','在「设置 → 功能权限管理」中授权。岗位仅作标识，管理员拥有全部权限。');
+    const note=el('div','modal-hint');
+    panel.append(stats,toolbar,form,list,hint,note);
+    body.appendChild(panel);
+    const day=t=>new Date(Number(t)+28800000).toISOString().slice(0,10);
+    const money=n=>'¥'+Number(n).toLocaleString('zh-CN',{minimumFractionDigits:2,maximumFractionDigits:6});
+    let version=0;
     async function refresh() {
-      listBox.innerHTML = '';
+      const request=++version;
+      const current=()=>panel.isConnected && request===version;
+      list.replaceChildren(WorkUI.skeleton('table',4));
+      note.textContent='AI 用量从统计启用后累计，含报价、复核和图片识别。费用按工作日分时价格估算，旧版 chat 按 Flash 估算，实际以 DeepSeek 账单为准。';
+      cost.textContent='—';
       try {
-        const r = await api('GET', '/api/users');
-        const labels=new Map();
-        const usage=api('GET','/api/ai-usage');
-        usage.then(data=>{
-          for(const item of data.users) {
-            const label=labels.get(item.username);
-            if(label) label.textContent='AI · '+item.tokens.toLocaleString('zh-CN')+' Tokens · 约 ¥'+item.amount.toFixed(6).replace(/0{1,4}$/,'')+
-              (item.unpriced?'（另有 '+item.unpriced+' 次未计价）':'');
+        const result=await api('GET','/api/users');
+        if(!current())return;
+        const users=result.users||[];
+        total.textContent=users.length;
+        const now=day(Date.now());
+        today.textContent=users.filter(u=>u.lastLoginAt&&day(u.lastLoginAt)===now).length;
+        const table=el('table','accounts-table');
+        const header=table.createTHead().insertRow();
+        const titles=['账号','岗位','登录次数','最近登录','AI 用量','预估费用','操作'];
+        for(const title of titles) header.appendChild(el('th','',title));
+        const rows=table.createTBody();
+        const usageCells=new Map();
+        const filters=[];
+        for(const user of users) {
+          const row=rows.insertRow();
+          function cell(css,value) {
+            const td=el('td',css);
+            td.dataset.label=titles[row.cells.length];
+            if(value!=null)td.appendChild(el('span','',value));
+            row.appendChild(td);
+            return td;
           }
-        }).catch(e=>{
+          const name=cell('account-name');
+          name.append(el('span','account-avatar',user.username.slice(0,1).toUpperCase()),el('strong','',user.username));
+          const role=roleText(user.role);
+          cell('account-role'+(user.role==='admin'?' admin':''),
+            user.role==='admin'&&user.username!==me.username?'额外管理员':role);
+          cell('account-count',(user.loginCount||0).toLocaleString('zh-CN'));
+          cell('account-login',user.lastLoginAt?new Date(user.lastLoginAt).toLocaleString('zh-CN',
+            {timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}):'从未登录');
+          const tokens=cell('ai-cost','…'),amount=cell('account-amount','…');
+          usageCells.set(user.username,{tokens,amount});
+          row.appendChild(accountActions(user,refresh));
+          filters.push({row,key:(user.username+' '+role).toLowerCase()});
+        }
+        const empty=el('div','account-empty','没有匹配的账号');
+        list.replaceChildren(table,empty);
+        search.oninput=()=>{
+          const q=search.value.trim().toLowerCase();
+          for(const f of filters) f.row.hidden=!f.key.includes(q);
+          empty.hidden=filters.some(f=>!f.row.hidden);
+        };
+        search.oninput();
+        try {
+          const data=await api('GET','/api/ai-usage');
+          if(!current())return;
+          const byUser=new Map(data.users.map(item=>[item.username,item]));
+          let sum=0,missing=false;
+          for(const [name,{tokens,amount}] of usageCells) {
+            const item=byUser.get(name);
+            tokens.firstChild.textContent=item?item.tokens.toLocaleString('zh-CN')+' Tokens':'—';
+            amount.firstChild.textContent=item?money(item.amount):'—';
+            if(!item){missing=true;continue;}
+            if(item.unpriced) {
+              amount.firstChild.appendChild(el('small','',item.unpriced+' 次未计价'));
+              missing=true;
+            }
+            sum+=item.amount;
+          }
+          cost.textContent=money(sum);
+          if(missing)note.textContent='合计仅包含已计价的用量。'+note.textContent;
+        } catch(e) {
+          if(!current())return;
+          for(const {tokens,amount} of usageCells.values())tokens.firstChild.textContent=amount.firstChild.textContent='—';
           note.textContent=e.status===404?'AI 用量需要新版云函数':'AI 用量暂时无法读取';
-          labels.forEach(label=>label.remove());
-        });
-        (r.users || []).forEach((u) => {
-          const row = el('div', 'user-row');
-          row.appendChild(el('span', 'u-name', u.username));
-          const detail=el('div','ai-user-detail');
-          detail.appendChild(el('span', 'u-login', '登录 ' + (u.loginCount || 0) + ' 次 · ' + (u.lastLoginAt ? '最近 ' + new Date(u.lastLoginAt).toLocaleString('zh-CN') : '从未登录')));
-          const label=el('span','ai-cost','AI 用量查询中…');
-          labels.set(u.username,label);
-          detail.appendChild(label);
-          row.appendChild(detail);
-          const isSelf = u.username === me.username;
-          const isExtraAdmin = u.role === 'admin' && !isSelf; // 历史遗留的多余管理员：可改岗、可删除
-          if (isExtraAdmin) {
-            const warn = el('span', 'u-warn', '⚠️ 多余管理员');
-            warn.title = '系统仅保留一个管理员：该账号始终拥有全部权限。如不再需要可直接删除。';
-            row.appendChild(warn);
-          }
-          const tag = el('span', 'fav-vis-role', roleText(u.role)); // 历史模板标签（权限已改由功能权限表管理，岗位不再参与判断）
-          row.appendChild(tag);
-          const rstPass = actionButton('重设密码', 'key', 'u-del');
-          rstPass.title = '为该用户设置新密码（用于忘记密码时）：对方当前密码立即失效，下次登录用新密码，登录后会被要求再次修改';
-          rstPass.onclick = () => openResetPassModal(u.username);
-          row.appendChild(rstPass);
-          const rst = el('button', 'u-del', '清零登录');
-          rst.title = '把该账号的登录次数与最近登录时间清零，重新计数';
-          rst.onclick = async () => {
-            if (!confirm('清零「' + u.username + '」的登录统计？')) return;
-            try {
-              await api('POST', '/api/users-login-reset', { username: u.username });
-              refresh();
-            } catch (e) { alert(e.message); }
-          };
-          row.appendChild(rst);
-          if (!isSelf) {
-            const imp = actionButton('模拟登录', 'eye', 'u-del');
-            imp.title = '以该账号的身份查看系统（网页版新标签页；桌面版当前窗口打开，可用左下角「退出模拟」返回）';
-            imp.onclick = async () => {
-              if (!confirm('以「' + u.username + '」的身份打开查看页面？')) return;
-              try {
-                const r2 = await api('POST', '/api/users-impersonate', { username: u.username });
-                if (isTauriApp) { location.href = location.pathname + '?imp=' + encodeURIComponent(r2.token); } // 桌面单窗口：原地跳转
-                else { window.open(location.pathname + '?imp=' + encodeURIComponent(r2.token), '_blank'); }
-              } catch (e) { alert(e.message); }
-            };
-            row.appendChild(imp);
-          }
-          const del = el('button', 'u-del', '删除');
-          if (isSelf) { del.disabled = true; del.textContent = '不能删除自己'; }
-          del.onclick = async () => {
-            if (!confirm('确定删除账号「' + u.username + '」？该账号将立即失去所有权限。')) return;
-            try {
-              await api('DELETE', '/api/users/' + encodeURIComponent(u.username));
-              refresh();
-            } catch (e) { alert(e.message); }
-          };
-          row.appendChild(del);
-          listBox.appendChild(row);
-        });
-      } catch (e) {
-        listBox.appendChild(el('div', 'modal-hint', e.message));
+        }
+      } catch(e) {
+        if(current())list.replaceChildren(el('div','modal-hint',e.message));
       }
     }
-
-    btnAdd.onclick = async () => {
-      const username = inUser.value.trim();
-      const password = inPass.value;
-      if (!username || !password) { alert('请输入账号和密码'); return; }
-      btnAdd.disabled = true;
+    form.onsubmit=async e=>{
+      e.preventDefault();
+      if(add.disabled)return;
+      const username=inUser.value.trim(),password=inPass.value;
+      if(!username||!password)return WorkUI.notice('请输入账号和密码');
+      add.disabled=true;
       try {
-        await api('POST', '/api/users', { username, password });
-        inUser.value = ''; inPass.value = '';
-        refresh();
-      } catch (e) { alert(e.message); }
-      finally { btnAdd.disabled = false; }
+        await api('POST','/api/users',{username,password});
+        inUser.value=''; search.value='';
+        if(panel.isConnected){setOpen(false);refresh();}
+        WorkUI.notice('已添加账号「'+username+'」');
+      } catch(err){WorkUI.notice(err.message);}
+      finally{add.disabled=false;}
     };
-
     refresh();
   }
 
@@ -7339,7 +7454,7 @@
     openModal('重设密码 — ' + username);
     const body = $('#modal-body');
     body.appendChild(el('div', 'modal-hint', '为「' + username + '」设置新密码：对方当前密码立即失效；下次登录用新密码，登录后系统会要求其再次修改。'));
-    const inNew = el('input'); inNew.type = 'password'; inNew.placeholder = '新密码（至少 6 位）';
+    const inNew = el('input'); inNew.type = 'password'; inNew.placeholder = '新密码（至少 10 位）';
     const inNew2 = el('input'); inNew2.type = 'password'; inNew2.placeholder = '确认新密码';
     const foot = el('div', 'form-row');
     const bOk = el('button', 'primary', '确认重设');
@@ -7352,14 +7467,14 @@
     bOk.onclick = async () => {
       const np = inNew.value;
       const perr = pwdPolicyClientError(np);
-      if (perr) { alert('新密码不合规：' + perr); return; }
-      if (np !== inNew2.value) { alert('两次输入的新密码不一致'); return; }
+      if (perr) { WorkUI.notice('新密码不合规：' + perr); return; }
+      if (np !== inNew2.value) { WorkUI.notice('两次输入的新密码不一致'); return; }
       bOk.disabled = true;
       try {
         await api('POST', '/api/users-reset-pass', { username, newPassword: np });
-        alert('已重设「' + username + '」的密码。请把新密码告知对方：下次登录用新密码，登录后系统会要求其再次修改。');
+        WorkUI.notice('已重设「' + username + '」的密码。请把新密码告知对方：下次登录用新密码，登录后系统会要求其再次修改。');
         closeModal();
-      } catch (e) { alert(e.message); }
+      } catch (e) { WorkUI.notice(e.message); }
       finally { bOk.disabled = false; }
     };
   }
@@ -7370,21 +7485,21 @@
     const inOld = el('input'); inOld.type = 'password'; inOld.placeholder = '原密码';
     const inNew = el('input'); inNew.type = 'password'; inNew.placeholder = '新密码（≥10位，含大小写字母+数字+符号）';
     const inNew2 = el('input'); inNew2.type = 'password'; inNew2.placeholder = '再输一遍新密码';
-    const btn = el('button', '', '确认修改');
+    const btn = el('button', 'primary', '确认修改');
     const row = el('div');
     [inOld, inNew, inNew2].forEach((x) => { x.style.marginBottom = '10px'; x.style.width = '100%'; x.style.padding = '9px 10px'; x.style.border = '1px solid #d9dce1'; x.style.borderRadius = '8px'; row.appendChild(x); });
     row.appendChild(btn);
     body.appendChild(row);
     btn.onclick = async () => {
       const perr = pwdPolicyClientError(inNew.value);
-      if (perr) { alert(perr); return; }
-      if (inNew.value !== inNew2.value) { alert('两次输入的新密码不一致'); return; }
+      if (perr) { WorkUI.notice(perr); return; }
+      if (inNew.value !== inNew2.value) { WorkUI.notice('两次输入的新密码不一致'); return; }
       btn.disabled = true;
       try {
         await api('POST', '/api/change-password', { oldPassword: inOld.value, newPassword: inNew.value });
-        alert('修改成功，下次登录请使用新密码');
+        WorkUI.notice('修改成功，下次登录请使用新密码');
         closeModal();
-      } catch (e) { alert(e.message); }
+      } catch (e) { WorkUI.notice(e.message); }
       finally { btn.disabled = false; }
     };
   }
@@ -7423,6 +7538,7 @@
   $('#btn-logout').onclick = () => doLogout(false);
   $('#btn-admin').onclick = openAdminModal;
   $('#btn-change-pass').onclick = openChangePassModal;
+  $('#modal-close').replaceChildren(actionIcon('close'));
   $('#modal-close').onclick = closeModal;
   // 弹窗只通过「保存/取消/✕」关闭：点窗格外部不退出，防止误触丢失正在编辑的内容
 

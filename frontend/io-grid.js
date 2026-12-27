@@ -24,7 +24,7 @@ window.IoGrid = (() => {
     d.added = state.added;
     d.anchor = state.anchor;
   }
-  function createDraft(sheet, username, api, modern) {
+  async function createDraft(sheet, username, api, modern) {
     const key = 'io-draft:' + JSON.stringify([api,username,sheet.id]);
     const d = {key,modern,sheetId:sheet.id,baseVersion:sheet.version || 0,hasLock:true,total:Number(sheet.rowCount),
       seq:sheet.columns.findIndex(seqCol),dirty:new Map(),deleted:new Set(),added:[],undo:[],redo:[],requestId:id()};
@@ -32,7 +32,11 @@ window.IoGrid = (() => {
       const saved = JSON.parse(sessionStorage.getItem(key));
       if (saved) {
         if (saved.version === d.baseVersion && saved.total === d.total && saved.modern === modern &&
-            Date.now()-saved.time < 86400000 && confirm('检测到本标签页中未保存的出入库修改，恢复本次草稿吗？')) {
+            Date.now()-saved.time < 86400000) {
+          const choice = await WorkUI.ask('恢复草稿','检测到本标签页中未保存的出入库修改，恢复本次草稿吗？',
+            {cancel:'放弃草稿',cancelValue:'discard'});
+          if (choice === false) return null;
+          if (choice === 'discard') { forget(d); return d; }
           restore(d,saved.data);
           d.requestId = saved.requestId;
           d.acceptDuplicateSN = saved.acceptDuplicateSN;
@@ -507,28 +511,31 @@ window.IoGrid = (() => {
         td.scrollIntoView?.({block:'nearest',inline:'nearest'});
       }
     }
-    function insert(after,ask=false) {
+    async function insert(after,ask=false) {
       const r=range();
       if (!r || !d?.modern) return;
       const number=r.bottom-r.top+1;
-      const count=ask ? Number(prompt('插入行数（1 至 1000）',String(number))) : number;
+      const selected=body.rows[after?r.bottom:r.top];
+      const count=ask ? await WorkUI.ask('插入行','请输入插入行数（1 至 1000）',{initial:number}) : number;
       if (!count) return;
       if (!Number.isInteger(count)||count<1||count>1000) return toast('每次可插入 1 至 1000 行');
-      const anchor=body.rows[after?r.bottom:r.top]._record;
+      if (!wrap.isConnected || !selected.isConnected) return;
+      const anchor=selected._record;
       const before=isNew(anchor)?anchor.before:anchor.idx+Number(after);
       const fresh=Array.from({length:count},()=>pad(before,true));
       checkpoint();
       insertAt(anchor,after,fresh);
       changed(fresh[0]);
-      rebuild(after?r.bottom+1:r.top,r.left);
+      rebuild(selected.sectionRowIndex+Number(after),r.left);
     }
-    function removeRows() {
+    async function removeRows() {
       const r=range();
       if (!d?.modern || !r) return;
       const deleting=Array.from(body.rows).slice(r.top,r.bottom+1).map(tr=>tr._record);
       if (deleting.length>1000) return toast('每次最多删除 1000 行');
       if (deleting.some(row=>!isNew(row) || hasValues(row,seq)) &&
-          !confirm('删除选中的 '+deleting.length+' 行？保存前可撤销。')) return;
+          !await WorkUI.ask('删除所选行','删除选中的 '+deleting.length+' 行？保存前可撤销。',{danger:true})) return;
+      if (!wrap.isConnected) return;
       checkpoint();
       const gone=new Set(deleting);
       for (const row of deleting) if (!isNew(row)) {
@@ -555,11 +562,15 @@ window.IoGrid = (() => {
       }
       td.scrollIntoView?.({block:'nearest',inline:'nearest'});
     }
-    function clearCells() {
+    async function clearCells() {
       const r=range();
       if (!d || !r) return;
       if (r.bottom-r.top>=1000) return toast('每次最多清空 1000 行');
-      if ((r.bottom>r.top || whole) && !confirm('清空选区内容并保留行？保存前可撤销。')) return;
+      const row=body.rows[r.top];
+      if ((r.bottom>r.top || whole) && !await WorkUI.ask('清空内容','清空选区内容并保留行？保存前可撤销。',{danger:true})) return;
+      if (!row.isConnected) return;
+      r.bottom+=row.sectionRowIndex-r.top;
+      r.top=row.sectionRowIndex;
       checkpoint();
       for (let i=r.top;i<=r.bottom;i++) {
         const tr=body.rows[i];
@@ -569,7 +580,7 @@ window.IoGrid = (() => {
       }
       changed(body.rows[r.top]._record);
     }
-    wrap.addEventListener('paste',e=>{
+    wrap.addEventListener('paste',async e=>{
       if (!d || !e.clipboardData || e.target.closest('input')) return;
       const td=e.target.closest('td');
       if (td && !range()) select(td);
@@ -587,14 +598,17 @@ window.IoGrid = (() => {
       if (owner>=r.left && owner<r.left+width && data.some(row=>row[owner-r.left] && !names.includes(row[owner-r.left]))) {
         return toast('物流备注只能填写名单中的姓名');
       }
-      const first=body.rows[r.top]._record;
+      const origin=body.rows[r.top];
+      const first=origin._record;
       if (isNew(first) && width===1 && height===1 && qtyCol(cols[r.left]) && parseQty(data[0][0])!==null) {
         const target=at(r.top,r.left); target.textContent=data[0][0]; commit(target); return;
       }
       if (height*width>1 && data.some((line,i)=>{
         const row=body.rows[r.top+i]?._record;
         return row && line.some((v,j)=>{const old=display(values(row),j+r.left);return old && old!==v && !(isNew(row)&&j+r.left===seq);});
-      }) && !confirm('粘贴会覆盖已有内容，继续吗？')) return;
+      }) && !await WorkUI.ask('覆盖并粘贴','粘贴会覆盖已有内容，继续吗？',{danger:true})) return;
+      if (!origin.isConnected) return;
+      r.top=origin.sectionRowIndex;
       checkpoint();
       if (height+r.top>body.rows.length) addPads(height+r.top-body.rows.length);
       data.forEach((line,i)=>{
