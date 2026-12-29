@@ -38,10 +38,6 @@
     return e;
   }
 
-  function roleText(role) {
-    return role === 'admin' ? '管理员' : (role === 'uploader' ? '库存上传员' : (role === 'exporter' ? '库存导出员' : (role === 'referrer' ? '参考者' : '普通用户')));
-  }
-
   function fmt(n) {
     return Number(n || 0).toLocaleString('zh-CN');
   }
@@ -7070,7 +7066,7 @@
     const cost=metric('累计 AI 费用（估算）','report');
     const toolbar=el('div','account-tools');
     const search=el('input','account-search');
-    search.type='search';search.placeholder='搜索账号或岗位';
+    search.type='search';search.placeholder='搜索账号';
     search.setAttribute('aria-label',search.placeholder);
     const showForm=actionButton('添加账号','add','primary');
     showForm.classList.remove('ui-report');
@@ -7099,7 +7095,7 @@
     showForm.onclick=()=>setOpen(form.hidden);
     cancel.onclick=()=>setOpen(false);
     const list=el('div','account-list');
-    const hint=el('div','modal-hint','在「设置 → 功能权限管理」中授权。岗位仅作标识，管理员拥有全部权限。');
+    const hint=el('div','modal-hint','在「设置 → 功能权限管理」中授权。管理员拥有全部权限。');
     const note=el('div','modal-hint');
     panel.append(stats,toolbar,form,list,hint,note);
     body.appendChild(panel);
@@ -7121,7 +7117,7 @@
         today.textContent=users.filter(u=>u.lastLoginAt&&day(u.lastLoginAt)===now).length;
         const table=el('table','accounts-table');
         const header=table.createTHead().insertRow();
-        const titles=['账号','岗位','登录次数','最近登录','AI 用量','预估费用','操作'];
+        const titles=['账号','登录次数','最近登录','AI 用量','预估费用','操作'];
         for(const title of titles) header.appendChild(el('th','',title));
         const rows=table.createTBody();
         const usageCells=new Map();
@@ -7137,16 +7133,14 @@
           }
           const name=cell('account-name');
           name.append(el('span','account-avatar',user.username.slice(0,1).toUpperCase()),el('strong','',user.username));
-          const role=roleText(user.role);
-          cell('account-role'+(user.role==='admin'?' admin':''),
-            user.role==='admin'&&user.username!==me.username?'额外管理员':role);
+          if(user.role==='admin')name.appendChild(el('span','account-admin','管理员'));
           cell('account-count',(user.loginCount||0).toLocaleString('zh-CN'));
           cell('account-login',user.lastLoginAt?new Date(user.lastLoginAt).toLocaleString('zh-CN',
             {timeZone:'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false}):'从未登录');
           const tokens=cell('ai-cost','…'),amount=cell('account-amount','…');
           usageCells.set(user.username,{tokens,amount});
           row.appendChild(accountActions(user,refresh));
-          filters.push({row,key:(user.username+' '+role).toLowerCase()});
+          filters.push({row,key:user.username.toLowerCase()});
         }
         const empty=el('div','account-empty','没有匹配的账号');
         list.replaceChildren(table,empty);
