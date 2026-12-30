@@ -10,7 +10,7 @@
   <link rel="icon" type="image/png" href="icon-192.png?v=70">
   <link rel="icon" type="image/svg+xml" href="xch-tab.svg">
   <link rel="apple-touch-icon" href="icon-192.png?v=70">
-  <link rel="stylesheet" href="styles.css?v=20261229-fix77">
+  <link rel="stylesheet" href="styles.css?v=20261230-fix78">
 </head>
 
 <body>
@@ -211,11 +211,12 @@
   <script src="xlsx.full.min.js?v=20261120-fix43"></script>
   <script src="ui.js?v=20261227-fix76"></script>
   <script src="io-grid.js?v=20261227-fix76"></script>
-  <script src="app.js?v=20261229-fix77"></script>
+  <script src="center.js?v=20261230-fix78"></script>
+  <script src="app.js?v=20261230-fix78"></script>
   <script>
     // PWA：注册 Service Worker（仅 https 或 localhost 生效；用 file:// 本地打开时自动跳过，不影响任何现有功能）
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || ['localhost', '127.0.0.1'].indexOf(location.hostname) !== -1)) {
-          window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js?v=20261229-fix77').catch(function () {}); });
+          window.addEventListener('load', function () { navigator.serviceWorker.register('sw.js?v=20261230-fix78').catch(function () {}); });
     }
   </script>
 </body>

@@ -236,6 +236,7 @@
       stopIoLockHeartbeat();
       ioEdit = ioSaving = null;
     }
+    removeCenter?.();removeCenter=null;
     WorkUI.reset();
     suspendedQuote=null;
     closeModal();
@@ -359,6 +360,30 @@
       }
     }catch(e){/* 下次轮询继续检查，兼容旧版后端 */}finally{checkingBackupAlerts=false;}
   }
+  let removeCenter=null;
+  function goFromCenter(event){
+    if(event.page==='settings')return openSettingsModal();
+    if(ioEdit||payBatch||stockBatchMode||priceBatch||noStockBatch){
+      WorkUI.notice('请先保存或取消正在编辑的表格');return;
+    }
+    if(event.page==='todo'){
+      todoKind=event.title.includes('借库')?'loan':event.title.includes('欠票')?'invoice':'expense';
+      todoView=event.detail.includes('状态：已完成')?'done':'active';
+    }
+    showPage(event.page);
+    if(!event.target||event.danger)return;
+    const box=document.getElementById(event.page+'-page');
+    const locate=()=>{
+      const row=[...box.querySelectorAll('[data-id]')].find(n=>n.dataset.id===event.target);
+      if(row){
+        row.scrollIntoView({block:'center'});
+        row.animate?.([{outline:'2px solid #3973df'},{outline:'2px solid transparent'}],2500);
+      }
+    };
+    const observer=new MutationObserver(locate);
+    observer.observe(box,{childList:true,subtree:true});locate();
+    setTimeout(()=>observer.disconnect(),4500);
+  }
   function enterApp() {
     clearInterval(backupAlertTimer);
     $('#ai-balance').onclick=()=>updateBalance();
@@ -378,6 +403,10 @@
     // 模拟登录按需求与正常页面完全一致：不显示任何横幅/提示；桌面端用左下角「退出模拟」返回 admin
     $('#btn-exit-imp').classList.toggle('hidden', !impToken);
     resetUserData();
+    removeCenter?.();removeCenter=null;
+    if(me.role==='admin'&&!impToken)removeCenter=window.mountAdminCenter?.({
+      request:payload=>requestApi('POST','/api/admin-center',payload),go:goFromCenter,copy:copyText
+    });
     // 清掉上一任用户留在内存里的页面数据（价格/库存/应收/历史），防止越权残留
     newChat();
     loadHistory(); // 历史报价体积大，按需求不参与并行预取（避免压力过大），仅在登录时正常加载
@@ -5418,6 +5447,7 @@
 
   // ---------- 款项统计（admin 维护；非 admin 只看经手人是自己的行） ----------
   let payData = null;
+  let payRevision;
   let payBatch = false; // 款项统计批量修改模式：在页面里直接批量改（同库存表批量修改），不用弹窗
   let payEditRows = null; // 批量修改中的整行副本
   let payExportJob = null;
@@ -5533,7 +5563,7 @@
       bSave.onclick = async () => {
         bSave.disabled = true;
         try {
-          const r = await api('POST', '/api/payment-item', { action: 'batch', rows: payEditRows });
+          const r = await api('POST', '/api/payment-item', { action: 'batch', revision:payRevision, rows: payEditRows });
           WorkUI.notice('已保存 ' + r.count + ' 行');
           payBatch = false;
           payEditRows = null;
@@ -5592,7 +5622,7 @@
     }
     if (d.canAdmin) {
       const bEdit = actionButton('批量修改', 'edit');
-      bEdit.onclick = () => { payBatch = true; payEditRows = (d.rows || []).map((r) => ({ ...r })); renderPayPage(); };
+      bEdit.onclick = () => { payBatch = true; payRevision=d.revision; payEditRows = (d.rows || []).map((r) => ({ ...r })); renderPayPage(); };
       bar.prepend(bEdit);
     }
     const bExport=actionButton('导出 Excel','download');
@@ -5707,6 +5737,7 @@
     const tbody = el('tbody');
     items.forEach((it) => {
       const tr = el('tr');
+      tr.dataset.id=it.id;
       const own = it.by === me; // 自己提交的：可修改/删除
       // 整行底色按批准状态：是=蓝底 / 否=红底 / 未批=无色（勾叉样式不变）
       if (it.approved === true) tr.classList.add('dp-row-yes');
